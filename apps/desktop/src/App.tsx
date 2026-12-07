@@ -285,8 +285,9 @@ export function App() {
         <div
           className="fixed inset-0 z-[95] flex flex-col items-center justify-center overflow-hidden px-6 select-none"
           style={{
-            background:
-              'radial-gradient(ellipse 65% 50% at 50% 35%, rgba(99, 102, 241, 0.22), rgba(16, 185, 129, 0.05) 45%, var(--bg-canvas) 75%)',
+            backgroundColor: 'var(--bg-canvas)',
+            backgroundImage:
+              'radial-gradient(ellipse 65% 50% at 50% 35%, rgba(99, 102, 241, 0.22), rgba(16, 185, 129, 0.05) 48%, transparent 78%)',
           }}
         >
           {/* Ambient radial dot backdrop */}
@@ -316,7 +317,7 @@ export function App() {
                   ZynkIDE
                 </h1>
                 <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-200">
-                  v0.6.0
+                  v0.6.1
                 </span>
               </div>
               <p className="text-[11.5px] text-[var(--text-muted)]">

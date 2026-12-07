@@ -28,6 +28,11 @@
     -webkit-user-select: none;
   }
 
+  .divide-y > :not(:first-child),
+  .divide-x > :not(:first-child) {
+    border-color: var(--border-hairline);
+  }
+
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);

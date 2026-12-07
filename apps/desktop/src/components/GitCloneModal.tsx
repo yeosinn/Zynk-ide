@@ -139,7 +139,7 @@ export function GitCloneModal() {
                 Tus repos de @{githubUser.login} (clic para clonar)
               </div>
               <div
-                className="max-h-36 divide-y overflow-y-auto rounded border"
+                className="max-h-36 divide-y divide-white/[0.06] overflow-y-auto rounded border"
                 style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
               >
                 {githubRepos.map((repo) => (

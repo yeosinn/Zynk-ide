@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Circle,
+  Eye,
   GitBranch,
   Lightbulb,
   Maximize2,
@@ -53,9 +54,20 @@ export function StudioView() {
   const mission = getActiveMission();
   const [selectedPredictByMission, setSelectedPredictByMission] = useState<Record<string, number>>({});
   const [collabSession, setCollabSession] = useState<YjsCollabSession | null>(null);
+  const [showWebPreview, setShowWebPreview] = useState(true);
 
   const activeFileMeta = mission.files.find((f) => f.name === activeTab) ?? mission.files[0];
   const activeCode = filesByMission[mission.id]?.[activeFileMeta.name] ?? activeFileMeta.content;
+  const isWebPreviewMission = mission.files.some((f) => f.language === 'html' || f.language === 'css');
+  const missionHtml = mission.files
+    .filter((f) => f.language === 'html')
+    .map((f) => filesByMission[mission.id]?.[f.name] ?? f.content)
+    .join('\n');
+  const missionCss = mission.files
+    .filter((f) => f.language === 'css')
+    .map((f) => filesByMission[mission.id]?.[f.name] ?? f.content)
+    .join('\n');
+  const combinedSrcDoc = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>body{margin:16px;font-family:Inter,system-ui,sans-serif;background:#0b0e14;color:#e5e7eb;line-height:1.5;}a{color:#818cf8;}input,button{font:inherit;}table{border-collapse:collapse;width:100%;}th,td{border:1px solid rgba(255,255,255,0.14);padding:6px 10px;text-align:left;}\n${missionCss}\n</style></head><body>\n${missionHtml}\n</body></html>`;
   const testResults = testResultsByMission[mission.id];
   const isCompleted = completedMissionIds.includes(mission.id);
   const selectedPredict = selectedPredictByMission[mission.id] ?? null;
@@ -288,6 +300,20 @@ export function StudioView() {
           </div>
 
           <div className="flex items-center gap-1 text-[var(--text-muted)]">
+            {isWebPreviewMission && (
+              <button
+                onClick={() => setShowWebPreview((v) => !v)}
+                className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] transition ${
+                  showWebPreview
+                    ? 'bg-indigo-500/20 text-indigo-300'
+                    : 'hover:bg-white/[0.06] hover:text-[var(--text-primary)]'
+                }`}
+                title="Mostrar u ocultar Vista Previa HTML/CSS en vivo"
+              >
+                <Eye className="h-3 w-3" />
+                Vista previa
+              </button>
+            )}
             {openTabs.length < mission.files.length && (
               <button
                 onClick={openAllMissionTabs}
@@ -309,14 +335,36 @@ export function StudioView() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <ZynkMonacoEditor
-            filename={`mission/${mission.id}/${activeFileMeta.name}`}
-            value={activeCode}
-            readOnly={Boolean(activeFileMeta.readOnly)}
-            onChange={(val) => updateActiveMissionFile(val)}
-            yjsSession={!activeFileMeta.readOnly ? collabSession : null}
-          />
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className={isWebPreviewMission && showWebPreview ? 'min-w-0 flex-1 overflow-hidden' : 'min-w-0 flex-1 overflow-hidden'}>
+            <ZynkMonacoEditor
+              filename={`mission/${mission.id}/${activeFileMeta.name}`}
+              value={activeCode}
+              readOnly={Boolean(activeFileMeta.readOnly)}
+              onChange={(val) => updateActiveMissionFile(val)}
+              yjsSession={!activeFileMeta.readOnly ? collabSession : null}
+            />
+          </div>
+          {isWebPreviewMission && showWebPreview && (
+            <div
+              className="flex w-[44%] min-w-[240px] shrink-0 flex-col border-l"
+              style={{ borderColor: 'var(--border-hairline)', backgroundColor: '#0b0e14' }}
+            >
+              <div
+                className="flex h-7 shrink-0 items-center justify-between border-b px-2.5 text-[10.5px] font-medium text-[var(--text-muted)]"
+                style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+              >
+                <span>Vista previa en vivo (HTML / CSS)</span>
+                <span className="font-mono text-[9.5px] text-emerald-400">Live</span>
+              </div>
+              <iframe
+                title="Studio Live Preview"
+                sandbox="allow-scripts"
+                srcDoc={combinedSrcDoc}
+                className="min-h-0 w-full flex-1 border-0 bg-[#0b0e14]"
+              />
+            </div>
+          )}
         </div>
 
         <TerminalDrawer showTestTab />

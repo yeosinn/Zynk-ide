@@ -1431,11 +1431,49 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   runCurrentMissionCode: async () => {
     const state = get();
     const mission = state.getActiveMission();
-    const code =
-      state.filesByMission[mission.id]?.[mission.solutionFilename] ?? mission.files[0].content;
+    const missionFiles = state.filesByMission[mission.id] ?? {};
+    const code = missionFiles[mission.solutionFilename] ?? mission.files[0].content;
+    const now = new Date().toLocaleTimeString();
+
+    const appendQuickLog = (level: ConsoleEntry['level'], text: string) =>
+      set((s) => ({
+        isRunning: false,
+        consoleOpen: true,
+        consoleTab: 'output',
+        consoleEntries: [
+          ...s.consoleEntries,
+          { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, level, text, timestamp: now },
+        ].slice(-120),
+      }));
+
+    if (/\.(html?|css)$/i.test(mission.solutionFilename)) {
+      appendQuickLog(
+        'pass',
+        `Vista previa ${mission.solutionFilename} actualizada en Studio (pulsa Test para validar criterios).`
+      );
+      return;
+    }
+
+    if (/\.py$/i.test(mission.solutionFilename)) {
+      const pyReady = state.toolchains.find((t) => t.id === 'python')?.available ?? false;
+      appendQuickLog(
+        pyReady ? 'stdout' : 'system',
+        pyReady
+          ? `Código Python listo (${code.split(/\r?\n/).length} líneas). Pulsa "Test" para validar.`
+          : 'Python no detectado en PATH: usa "Test" para validar la lógica o instala Python para ejecución nativa.'
+      );
+      return;
+    }
+
+    if (/\.sql$/i.test(mission.solutionFilename)) {
+      appendQuickLog(
+        'pass',
+        'Consulta SQL lista. Pulsa "Test" para verificar cláusulas, JOIN y columnas.'
+      );
+      return;
+    }
 
     set({ isRunning: true, consoleOpen: true, consoleTab: 'output' });
-    const now = new Date().toLocaleTimeString();
 
     try {
       const res = await runJsSandbox(mission.id, code);
@@ -1471,8 +1509,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   runCurrentMissionTests: async () => {
     const state = get();
     const mission = state.getActiveMission();
-    const code =
-      state.filesByMission[mission.id]?.[mission.solutionFilename] ?? mission.files[0].content;
+    const missionFiles = state.filesByMission[mission.id] ?? {};
+    const code = missionFiles[mission.solutionFilename] ?? mission.files[0].content;
 
     set({ isRunning: true, consoleOpen: true, consoleTab: 'tests' });
     const now = new Date().toLocaleTimeString();
@@ -1483,7 +1521,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         mission.solutionFilename,
         code,
         mission.testHarness,
-        mission.evaluateFallback
+        mission.evaluateFallback,
+        missionFiles
       );
 
       const allPassed = results.length > 0 && results.every((r) => r.passed);

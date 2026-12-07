@@ -13,7 +13,15 @@ export interface MissionTestCase {
 
 export interface MissionFile {
   name: string;
-  language: 'typescript' | 'javascript' | 'json' | 'markdown';
+  language:
+    | 'typescript'
+    | 'javascript'
+    | 'html'
+    | 'css'
+    | 'python'
+    | 'sql'
+    | 'json'
+    | 'markdown';
   content: string;
   readOnly?: boolean;
 }
@@ -60,6 +68,7 @@ export interface TrackSummary {
   order: number;
   title: string;
   subtitle: string;
+  languageBadge?: string;
   totalMissions: number;
   completedMissions: number;
 }

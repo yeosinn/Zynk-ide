@@ -16,6 +16,7 @@ export function LearnView() {
   const t = useT();
 
   const [selectedTrackId, setSelectedTrackId] = useState<string>('all');
+  const [selectedLang, setSelectedLang] = useState<string>('all');
 
   if (learnSubView === 'studio') {
     return <StudioView />;
@@ -24,10 +25,15 @@ export function LearnView() {
   const nextMission =
     INITIAL_MISSIONS.find((m) => !completedMissionIds.includes(m.id)) ?? INITIAL_MISSIONS[0];
 
-  const visibleMissions =
-    selectedTrackId === 'all'
-      ? INITIAL_MISSIONS
-      : INITIAL_MISSIONS.filter((m) => m.trackId === selectedTrackId);
+  const langTracks =
+    selectedLang === 'all'
+      ? INITIAL_TRACKS
+      : INITIAL_TRACKS.filter((tr) => (tr.languageBadge ?? 'JS').includes(selectedLang));
+
+  const allowedTrackIds = new Set(langTracks.map((tr) => tr.id));
+  const visibleMissions = INITIAL_MISSIONS.filter((m) =>
+    selectedTrackId !== 'all' ? m.trackId === selectedTrackId : allowedTrackIds.has(m.trackId)
+  );
 
   return (
     <div className="h-full overflow-y-auto px-8 py-9">
@@ -42,7 +48,7 @@ export function LearnView() {
                 </h1>
               </div>
               <p className="text-xs text-[var(--text-secondary)]">
-                Practica fundamentos, debugging y auditoría de código con tests reales ejecutados en tu runtime local.
+                Practica HTML5, CSS3 en vivo, JavaScript/TypeScript, Python y SQL con evaluación interactiva.
               </p>
             </div>
 
@@ -79,20 +85,47 @@ export function LearnView() {
 
         {/* Learning Tracks */}
         <section className="space-y-2.5">
-          <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-            <span>Rutas disponibles (clic para filtrar)</span>
-            {selectedTrackId !== 'all' && (
-              <button
-                onClick={() => setSelectedTrackId('all')}
-                className="text-indigo-400 hover:underline"
-              >
-                Ver todas
-              </button>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Rutas por lenguaje (clic para filtrar)
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {[
+                { id: 'all', label: 'Todos' },
+                { id: 'HTML5', label: 'HTML5' },
+                { id: 'CSS3', label: 'CSS3' },
+                { id: 'JS', label: 'JS / TS' },
+                { id: 'Python', label: 'Python' },
+                { id: 'SQL', label: 'SQL' },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  onClick={() => {
+                    setSelectedLang(pill.id);
+                    setSelectedTrackId('all');
+                  }}
+                  className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] transition ${
+                    selectedLang === pill.id
+                      ? 'border-indigo-500/60 bg-indigo-500/20 text-indigo-200'
+                      : 'border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+              {selectedTrackId !== 'all' && (
+                <button
+                  onClick={() => setSelectedTrackId('all')}
+                  className="ml-1 text-[11px] text-indigo-400 hover:underline"
+                >
+                  Ver todas
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="divide-y border-y" style={{ borderColor: 'var(--border-hairline)' }}>
-            {INITIAL_TRACKS.map((track) => {
+          <div className="divide-y divide-white/[0.06] border-y" style={{ borderColor: 'var(--border-hairline)' }}>
+            {langTracks.map((track) => {
               const trackMissions = INITIAL_MISSIONS.filter((m) => m.trackId === track.id);
               const total = trackMissions.length;
               const done = trackMissions.filter((m) => completedMissionIds.includes(m.id)).length;
@@ -116,6 +149,11 @@ export function LearnView() {
                       <span className="text-xs font-medium text-[var(--text-primary)]">
                         {track.title}
                       </span>
+                      {track.languageBadge && (
+                        <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-indigo-300">
+                          {track.languageBadge}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 truncate pl-6 text-[11.5px] text-[var(--text-secondary)]">
                       {track.subtitle}
@@ -146,9 +184,10 @@ export function LearnView() {
             <span>Estado</span>
           </div>
 
-          <div className="divide-y border-y" style={{ borderColor: 'var(--border-hairline)' }}>
+          <div className="divide-y divide-white/[0.06] border-y" style={{ borderColor: 'var(--border-hairline)' }}>
             {visibleMissions.map((mission) => {
               const done = completedMissionIds.includes(mission.id);
+              const track = INITIAL_TRACKS.find((tr) => tr.id === mission.trackId);
               return (
                 <button
                   key={mission.id}
@@ -167,6 +206,11 @@ export function LearnView() {
                     <span className="text-xs font-medium text-[var(--text-primary)]">
                       {mission.title}
                     </span>
+                    {track?.languageBadge && (
+                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-secondary)]">
+                        {track.languageBadge}
+                      </span>
+                    )}
                     <span className="text-[11px] text-[var(--text-muted)]">
                       {mission.estimatedMinutes}m
                     </span>

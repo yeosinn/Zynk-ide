@@ -685,7 +685,7 @@ export function EditorView({
                 </div>
               ) : (
                 <div
-                  className="divide-y rounded-md border"
+                  className="divide-y divide-white/[0.06] rounded-md border"
                   style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
                 >
                   {recentWorkspaces.map((item) => (

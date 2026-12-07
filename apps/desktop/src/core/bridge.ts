@@ -1028,7 +1028,11 @@ export async function stopLongProcess(): Promise<void> {
 
 export async function runJsSandbox(missionId: string, code: string): Promise<ExecutionResponse> {
   if (isTauriEnvironment()) {
-    return tauriInvoke<ExecutionResponse>('run_js_sandbox', { missionId, code });
+    try {
+      return await tauriInvoke<ExecutionResponse>('run_js_sandbox', { missionId, code });
+    } catch {
+      return runInBrowserPreview(code);
+    }
   }
   return runInBrowserPreview(code);
 }
@@ -1038,46 +1042,73 @@ export async function runMissionTests(
   solutionFilename: string,
   code: string,
   harnessCode: string,
-  browserFallback: (code: string) => MissionTestCase[]
+  browserFallback: (code: string, allFiles?: Record<string, string>) => MissionTestCase[],
+  allFiles?: Record<string, string>
 ): Promise<{ exec: ExecutionResponse; results: MissionTestCase[] }> {
-  if (isTauriEnvironment()) {
-    const exec = await tauriInvoke<ExecutionResponse>('run_mission_tests', {
-      missionId,
-      solutionFilename,
-      code,
-      harnessCode,
-    });
+  const isDeclarativeOrAltLang =
+    !harnessCode.trim() || /\.(html?|css|py|sql)$/i.test(solutionFilename);
 
-    const marker = '__ZYNK_RESULTS__:';
-    const lines = exec.stdout.split(/\r?\n/);
-    const cleanLines: string[] = [];
-    let parsedResults: MissionTestCase[] | null = null;
-
-    for (const line of lines) {
-      if (line.startsWith(marker)) {
-        try {
-          parsedResults = JSON.parse(line.slice(marker.length)) as MissionTestCase[];
-        } catch {
-          // ignore malformed line
-        }
-      } else {
-        cleanLines.push(line);
-      }
-    }
-
-    const cleanedExec: ExecutionResponse = {
-      ...exec,
-      stdout: cleanLines.join('\n').trim(),
+  if (isDeclarativeOrAltLang) {
+    const started = performance.now();
+    const results = browserFallback(code, allFiles);
+    const passedCount = results.filter((r) => r.passed).length;
+    return {
+      exec: {
+        ok: results.length > 0 && passedCount === results.length,
+        stdout: `Evaluación interactiva (${solutionFilename}): ${passedCount}/${results.length} criterios.`,
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        durationMs: Math.round(performance.now() - started),
+        runtimeUsed: 'zynk-evaluator',
+      },
+      results,
     };
+  }
 
-    if (parsedResults) {
-      return { exec: cleanedExec, results: parsedResults };
+  if (isTauriEnvironment()) {
+    try {
+      const exec = await tauriInvoke<ExecutionResponse>('run_mission_tests', {
+        missionId,
+        solutionFilename,
+        code,
+        harnessCode,
+      });
+
+      const marker = '__ZYNK_RESULTS__:';
+      const lines = exec.stdout.split(/\r?\n/);
+      const cleanLines: string[] = [];
+      let parsedResults: MissionTestCase[] | null = null;
+
+      for (const line of lines) {
+        if (line.startsWith(marker)) {
+          try {
+            parsedResults = JSON.parse(line.slice(marker.length)) as MissionTestCase[];
+          } catch {
+            // ignore malformed line
+          }
+        } else {
+          cleanLines.push(line);
+        }
+      }
+
+      const cleanedExec: ExecutionResponse = {
+        ...exec,
+        stdout: cleanLines.join('\n').trim(),
+      };
+
+      if (parsedResults) {
+        return { exec: cleanedExec, results: parsedResults };
+      }
+      return { exec: cleanedExec, results: browserFallback(code, allFiles) };
+    } catch {
+      const exec = await runInBrowserPreview(code);
+      return { exec, results: browserFallback(code, allFiles) };
     }
-    return { exec: cleanedExec, results: browserFallback(code) };
   }
 
   const exec = await runInBrowserPreview(code);
-  return { exec, results: browserFallback(code) };
+  return { exec, results: browserFallback(code, allFiles) };
 }
 
 export async function runInBrowserPreview(code: string): Promise<ExecutionResponse> {

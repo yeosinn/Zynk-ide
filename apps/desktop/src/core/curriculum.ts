@@ -11,30 +11,70 @@ export const INITIAL_TRACKS: TrackSummary[] = [
     id: 'logic-visual',
     order: 0,
     title: 'Lógica Visual',
+    languageBadge: 'JS',
     subtitle: 'Flujos visuales ↔ código real: variables, condiciones y pipelines',
     totalMissions: 3,
     completedMissions: 0,
   },
   {
-    id: 'js-ts-moderno',
+    id: 'html-semantica',
     order: 1,
+    title: 'HTML5 Semántico y Estructura',
+    languageBadge: 'HTML5',
+    subtitle: 'Etiquetas semánticas, tarjetas, formularios accesibles y tablas',
+    totalMissions: 3,
+    completedMissions: 0,
+  },
+  {
+    id: 'css-diseno-moderno',
+    order: 2,
+    title: 'CSS3 Flexbox, Grid y Diseño',
+    languageBadge: 'CSS3',
+    subtitle: 'Layouts con Flexbox y Grid, variables CSS y hover en vivo',
+    totalMissions: 3,
+    completedMissions: 0,
+  },
+  {
+    id: 'js-ts-moderno',
+    order: 3,
     title: 'JS / TS Moderno',
+    languageBadge: 'JS / TS',
     subtitle: 'Tipos, control de flujo, arrays, asincronía y auditoría de código',
     totalMissions: 6,
     completedMissions: 0,
   },
   {
+    id: 'python-esencial',
+    order: 4,
+    title: 'Python Práctico',
+    languageBadge: 'Python',
+    subtitle: 'Funciones def, list comprehensions y diccionarios seguros',
+    totalMissions: 2,
+    completedMissions: 0,
+  },
+  {
+    id: 'sql-bases-datos',
+    order: 5,
+    title: 'SQL y Bases de Datos',
+    languageBadge: 'SQL',
+    subtitle: 'Consultas SELECT, filtros WHERE, ORDER BY, JOIN y GROUP BY',
+    totalMissions: 2,
+    completedMissions: 0,
+  },
+  {
     id: 'web-apis-datos',
-    order: 2,
+    order: 6,
     title: 'Web, APIs y Datos',
+    languageBadge: 'JS / TS',
     subtitle: 'JSON seguro, routing HTTP y reintentos resilientes de fetch',
     totalMissions: 3,
     completedMissions: 0,
   },
   {
     id: 'bots-automatizacion',
-    order: 3,
+    order: 7,
     title: 'Bots y Automatización',
+    languageBadge: 'JS / TS',
     subtitle: 'Routers de comandos, cooldowns y ejecución real en tu PC',
     totalMissions: 2,
     completedMissions: 0,
@@ -47,7 +87,28 @@ export interface ExtendedMission extends MissionDefinition {
   generatedFlowCode?: string;
   solutionFilename: string;
   testHarness: string;
-  evaluateFallback: (code: string) => MissionTestCase[];
+  evaluateFallback: (code: string, allFiles?: Record<string, string>) => MissionTestCase[];
+}
+
+function queryHtml(html: string, selector: string): boolean {
+  const cleanHtml = html.replace(/<!--[\s\S]*?-->/g, '');
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(cleanHtml, 'text/html');
+      return Boolean(doc.querySelector(selector));
+    } catch {
+      // fall through
+    }
+  }
+  const parts = selector.trim().split(/\s+/);
+  return parts.every((part) => {
+    const tag = part.replace(/\[.*$/, '').trim();
+    return tag ? new RegExp(`<${tag}\\b`, 'i').test(cleanHtml) : true;
+  });
+}
+
+function stripCssComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '');
 }
 
 function buildHarness(solFile: string, checksBlock: string): string {
@@ -898,6 +959,579 @@ await check('cd3', 'Vuelve a permitir cuando expira el cooldown', (m, assert) =>
         { id: 'cd2', label: 'Bloquea antes de expirar', ok: /false/.test(code) },
         { id: 'cd3', label: 'Permite tras expirar', ok: /cooldownMs/.test(code) },
       ]),
+  },
+
+  // ============== TRACK 1: HTML5 SEMANTICO ==============
+  {
+    id: 'html-01-tarjeta',
+    trackId: 'html-semantica',
+    order: 1,
+    type: 'coding_challenge',
+    title: 'Tarjeta de Perfil con HTML5 Semántico',
+    estimatedMinutes: 7,
+    solutionFilename: 'index.html',
+    conceptSummaryMd:
+      'HTML5 organiza el documento usando etiquetas con significado (`<main>`, `<article>`, `<h1>`, `<p>`, `<a href>`). Edita el código y mira la **Vista Previa en vivo**.',
+    files: [
+      {
+        name: 'index.html',
+        language: 'html',
+        content: `<!-- Completa la tarjeta dentro de <main> -->
+<main>
+  <!-- Añade un <article>, un <h1> con tu nombre, un <p> bio y un <a href="https://..."> enlace -->
+</main>
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 'h1', label: 'Incluye <main> con un <article> dentro' },
+      { id: 'h2', label: 'Contiene un título <h1> y un párrafo <p>' },
+      { id: 'h3', label: 'Incluye un enlace <a href="..."> válido' },
+    ],
+    hints: [
+      'Dentro de `<main>` abre `<article class="card">...</article>`.',
+      'Agrega `<h1>Alex Dev</h1>`, `<p>Construyendo apps web</p>` y `<a href="https://github.com">GitHub</a>`.',
+    ],
+    flowNodes: [
+      { id: 'n1', label: 'Contenedor <main>', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: 'Bloque <article> (<h1> + <p>)', kind: 'action', x: 30, y: 110 },
+      { id: 'n3', label: 'Acción <a href="...">', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) => {
+      const clean = code.replace(/<!--[\s\S]*?-->/g, '');
+      return checkList([
+        {
+          id: 'h1',
+          label: 'Incluye <main> con un <article> dentro',
+          ok: queryHtml(clean, 'main article'),
+        },
+        {
+          id: 'h2',
+          label: 'Contiene un título <h1> y un párrafo <p>',
+          ok: queryHtml(clean, 'article h1') && queryHtml(clean, 'article p'),
+        },
+        {
+          id: 'h3',
+          label: 'Incluye un enlace <a href="..."> válido',
+          ok: queryHtml(clean, 'a[href]') && /href=["'][^"']+["']/i.test(clean),
+        },
+      ]);
+    },
+  },
+  {
+    id: 'html-02-formulario',
+    trackId: 'html-semantica',
+    order: 2,
+    type: 'coding_challenge',
+    title: 'Formulario Accesible con Label',
+    estimatedMinutes: 8,
+    solutionFilename: 'form.html',
+    conceptSummaryMd:
+      'Todo campo de formulario necesita un `<label for="...">` conectado al `id` del `<input>` para accesibilidad, tipo adecuado (`type="email"`) y botón `submit`.',
+    files: [
+      {
+        name: 'form.html',
+        language: 'html',
+        content: `<form>
+  <!-- Añade un <label for="correo">, un <input id="correo" type="email" required> y un <button type="submit"> -->
+</form>
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 'hf1', label: 'Existe <form> con <label for="..."> conectado' },
+      { id: 'hf2', label: 'Incluye <input type="email" required>' },
+      { id: 'hf3', label: 'Incluye <button type="submit">' },
+    ],
+    hints: [
+      'Usa `<label for="correo">Correo</label>`.',
+      'Usa `<input id="correo" type="email" required placeholder="tu@email.com" />` y `<button type="submit">Enviar</button>`.',
+    ],
+    flowNodes: [
+      { id: 'n1', label: '<form>', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: '<label for> + <input type="email">', kind: 'action', x: 30, y: 110 },
+      { id: 'n3', label: '<button type="submit">', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) =>
+      checkList([
+        {
+          id: 'hf1',
+          label: 'Existe <form> con <label for="..."> conectado',
+          ok: queryHtml(code, 'form label[for]') && queryHtml(code, 'form input[id]'),
+        },
+        {
+          id: 'hf2',
+          label: 'Incluye <input type="email" required>',
+          ok: queryHtml(code, 'input[type="email"][required]'),
+        },
+        {
+          id: 'hf3',
+          label: 'Incluye <button type="submit">',
+          ok: queryHtml(code, 'button[type="submit"]'),
+        },
+      ]),
+  },
+  {
+    id: 'html-03-navegacion-tabla',
+    trackId: 'html-semantica',
+    order: 3,
+    type: 'coding_challenge',
+    title: 'Barra <nav> y Tabla Semántica',
+    estimatedMinutes: 9,
+    solutionFilename: 'tabla.html',
+    conceptSummaryMd:
+      'Las barras de navegación agrupan listas `<ul><li>` dentro de `<nav>`, y las tablas separan cabecera `<thead>` del cuerpo `<tbody>`.',
+    files: [
+      {
+        name: 'tabla.html',
+        language: 'html',
+        content: `<header>
+  <!-- Añade un <nav> con una lista <ul><li><a>...</a></li></ul> -->
+</header>
+
+<section>
+  <!-- Crea una <table> con <thead><tr><th>...</th></tr></thead> y <tbody><tr><td>...</td></tr></tbody> -->
+</section>
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 'ht1', label: 'Contiene <nav> con lista <ul> y enlaces <a>' },
+      { id: 'ht2', label: 'Incluye <table> con <thead> y celdas <th>' },
+      { id: 'ht3', label: 'Incluye <tbody> con filas <tr> y celdas <td>' },
+    ],
+    hints: [
+      'En `<nav>` pon `<ul><li><a href="#inicio">Inicio</a></li></ul>`.',
+      'Dentro de `<table>`: `<thead><tr><th>Lenguaje</th><th>Uso</th></tr></thead><tbody><tr><td>HTML5</td><td>Estructura</td></tr></tbody>`.',
+    ],
+    flowNodes: [
+      { id: 'n1', label: '<nav> → <ul> → <li>', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: '<table> → <thead>', kind: 'action', x: 30, y: 110 },
+      { id: 'n3', label: '<tbody> → <tr><td>', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) =>
+      checkList([
+        { id: 'ht1', label: 'Contiene <nav> con lista <ul> y enlaces <a>', ok: queryHtml(code, 'nav ul li a') },
+        { id: 'ht2', label: 'Incluye <table> con <thead> y celdas <th>', ok: queryHtml(code, 'table thead th') },
+        { id: 'ht3', label: 'Incluye <tbody> con filas <tr> y celdas <td>', ok: queryHtml(code, 'table tbody td') },
+      ]),
+  },
+
+  // ============== TRACK 2: CSS3 FLEXBOX, GRID Y DISENO ==============
+  {
+    id: 'css-01-flexbox',
+    trackId: 'css-diseno-moderno',
+    order: 1,
+    type: 'coding_challenge',
+    title: 'Navbar y Centrado con Flexbox',
+    estimatedMinutes: 8,
+    solutionFilename: 'styles.css',
+    conceptSummaryMd:
+      'Flexbox alinea elementos en fila o columna con precisión (`display: flex`, `justify-content`, `align-items`, `gap`). Cambia `styles.css` y observa el resultado en vivo.',
+    files: [
+      {
+        name: 'styles.css',
+        language: 'css',
+        content: `.navbar {
+  background: #151821;
+  padding: 12px 18px;
+  border-radius: 10px;
+  /* Activa Flexbox, separa marca y enlaces (space-between) y alinea verticalmente al centro */
+}
+
+.links {
+  /* Haz que los enlaces vayan en fila con un gap de 14px */
+}
+`,
+      },
+      {
+        name: 'index.html',
+        language: 'html',
+        readOnly: true,
+        content: `<header class="navbar">
+  <strong>ZynkUI</strong>
+  <nav class="links">
+    <a href="#">Docs</a>
+    <a href="#">Cursos</a>
+    <a href="#">Perfil</a>
+  </nav>
+</header>
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 'cf1', label: 'Usa display: flex en .navbar y .links' },
+      { id: 'cf2', label: 'Aplica justify-content: space-between y align-items: center' },
+      { id: 'cf3', label: 'Define espaciado con gap' },
+    ],
+    hints: [
+      'En `.navbar` añade: `display: flex; justify-content: space-between; align-items: center;`',
+      'En `.links` añade: `display: flex; gap: 14px;`',
+    ],
+    flowNodes: [
+      { id: 'n1', label: 'display: flex', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: 'justify-content + align-items', kind: 'action', x: 30, y: 110 },
+      { id: 'n3', label: 'gap entre enlaces', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) => {
+      const clean = stripCssComments(code);
+      return checkList([
+        { id: 'cf1', label: 'Usa display: flex en .navbar y .links', ok: (clean.match(/display\s*:\s*flex/gi)?.length ?? 0) >= 2 },
+        {
+          id: 'cf2',
+          label: 'Aplica justify-content: space-between y align-items: center',
+          ok: /justify-content\s*:\s*space-between/i.test(clean) && /align-items\s*:\s*center/i.test(clean),
+        },
+        { id: 'cf3', label: 'Define espaciado con gap', ok: /gap\s*:\s*[^;]+/i.test(clean) },
+      ]);
+    },
+  },
+  {
+    id: 'css-02-grid',
+    trackId: 'css-diseno-moderno',
+    order: 2,
+    type: 'coding_challenge',
+    title: 'Galería Responsive con CSS Grid',
+    estimatedMinutes: 9,
+    solutionFilename: 'styles.css',
+    conceptSummaryMd:
+      'CSS Grid permite crear cuadrículas de tarjetas con `display: grid`, `grid-template-columns: repeat(...)` y `gap`.',
+    files: [
+      {
+        name: 'styles.css',
+        language: 'css',
+        content: `.grid-cards {
+  /* Activa display: grid, define 3 columnas con repeat(3, 1fr) y gap: 12px */
+}
+
+.card {
+  background: #181c28;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  /* Añade bordes redondeados (border-radius) */
+}
+`,
+      },
+      {
+        name: 'index.html',
+        language: 'html',
+        readOnly: true,
+        content: `<div class="grid-cards">
+  <div class="card">HTML5</div>
+  <div class="card">CSS3</div>
+  <div class="card">JavaScript</div>
+</div>
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 'cg1', label: 'Usa display: grid en .grid-cards' },
+      { id: 'cg2', label: 'Configura columnas con grid-template-columns: repeat(...)' },
+      { id: 'cg3', label: 'Aplica gap y border-radius en .card' },
+    ],
+    hints: [
+      'Usa `display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;` (o `auto-fit, minmax(...)`).',
+      'En `.card` agrega `border-radius: 10px;`.',
+    ],
+    flowNodes: [
+      { id: 'n1', label: 'display: grid', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: 'grid-template-columns: repeat()', kind: 'action', x: 30, y: 110 },
+      { id: 'n3', label: 'gap + border-radius', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) => {
+      const clean = stripCssComments(code);
+      return checkList([
+        { id: 'cg1', label: 'Usa display: grid en .grid-cards', ok: /display\s*:\s*grid/i.test(clean) },
+        {
+          id: 'cg2',
+          label: 'Configura columnas con grid-template-columns: repeat(...)',
+          ok: /grid-template-columns\s*:\s*repeat\(/i.test(clean),
+        },
+        {
+          id: 'cg3',
+          label: 'Aplica gap y border-radius en .card',
+          ok: /gap\s*:\s*[^;]+/i.test(clean) && /border-radius\s*:\s*[^;]+/i.test(clean),
+        },
+      ]);
+    },
+  },
+  {
+    id: 'css-03-variables-hover',
+    trackId: 'css-diseno-moderno',
+    order: 3,
+    type: 'coding_challenge',
+    title: 'Variables CSS (:root) y Estado :hover',
+    estimatedMinutes: 8,
+    solutionFilename: 'styles.css',
+    conceptSummaryMd:
+      'Las Custom Properties (`--accent` en `:root`) centralizan tu paleta de color y combinan genial con `transition` + `:hover`.',
+    files: [
+      {
+        name: 'styles.css',
+        language: 'css',
+        content: `:root {
+  /* Define la variable --accent: #6366f1 */
+}
+
+.btn {
+  padding: 10px 18px;
+  border: none;
+  border-radius: 8px;
+  color: white;
+  cursor: pointer;
+  /* Usa background: var(--accent) y añade transition */
+}
+
+/* Añade regla .btn:hover cambiando el fondo o transform: translateY(-2px) */
+`,
+      },
+      {
+        name: 'index.html',
+        language: 'html',
+        readOnly: true,
+        content: `<div style="padding: 24px">
+  <button class="btn">Botón Interactivo</button>
+</div>
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 'cv1', label: 'Define variable CSS --accent en :root' },
+      { id: 'cv2', label: 'Aplica var(--accent) y transition en .btn' },
+      { id: 'cv3', label: 'Define interacción .btn:hover' },
+    ],
+    hints: [
+      'En `:root { --accent: #6366f1; }` y en `.btn { background: var(--accent); transition: transform 0.2s, filter 0.2s; }`.',
+      'Agrega `.btn:hover { transform: translateY(-2px); filter: brightness(1.1); }`.',
+    ],
+    flowNodes: [
+      { id: 'n1', label: ':root { --accent }', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: '.btn { background: var(--accent) }', kind: 'action', x: 30, y: 110 },
+      { id: 'n3', label: '.btn:hover + transition', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) => {
+      const clean = stripCssComments(code);
+      return checkList([
+        { id: 'cv1', label: 'Define variable CSS --accent en :root', ok: /:root[\s\S]*--accent\s*:/i.test(clean) },
+        {
+          id: 'cv2',
+          label: 'Aplica var(--accent) y transition en .btn',
+          ok: /var\(\s*--accent\s*\)/i.test(clean) && /transition\s*:/i.test(clean),
+        },
+        { id: 'cv3', label: 'Define interacción .btn:hover', ok: /\.btn:hover\s*\{/i.test(clean) },
+      ]);
+    },
+  },
+
+  // ============== TRACK 4: PYTHON PRACTICO ==============
+  {
+    id: 'py-01-listas',
+    trackId: 'python-esencial',
+    order: 1,
+    type: 'coding_challenge',
+    title: 'List Comprehension: Filtrar Pares',
+    estimatedMinutes: 7,
+    solutionFilename: 'main.py',
+    conceptSummaryMd:
+      'En Python las comprensiones de listas (`[n for n in numeros if ...]`) expresan filtros de forma limpia y legible en una sola línea.',
+    files: [
+      {
+        name: 'main.py',
+        language: 'python',
+        content: `def filtrar_pares(numeros):
+    # Devuelve una nueva lista solo con los números pares (n % 2 == 0)
+    return []
+
+print(filtrar_pares([1, 2, 3, 4, 5, 6]))
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 'py1', label: 'Define la función def filtrar_pares(numeros):' },
+      { id: 'py2', label: 'Comprueba paridad con módulo (% 2 == 0)' },
+      { id: 'py3', label: 'Usa return con list comprehension o bucle' },
+    ],
+    hints: [
+      'En una línea: `return [n for n in numeros if n % 2 == 0]`',
+    ],
+    flowNodes: [
+      { id: 'n1', label: 'def filtrar_pares(numeros)', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: 'if n % 2 == 0', kind: 'branch', x: 30, y: 110 },
+      { id: 'n3', label: 'return lista filtrada', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) => {
+      const noComments = code.replace(/#.*$/gm, '');
+      return checkList([
+        { id: 'py1', label: 'Define la función def filtrar_pares(numeros):', ok: /def\s+filtrar_pares\s*\(\s*\w+\s*\)\s*:/.test(noComments) },
+        { id: 'py2', label: 'Comprueba paridad con módulo (% 2 == 0)', ok: /%\s*2\s*==\s*0/.test(noComments) },
+        { id: 'py3', label: 'Usa return con list comprehension o bucle', ok: /return\s+\[.*for\s+\w+\s+in|append\(/.test(noComments) },
+      ]);
+    },
+  },
+  {
+    id: 'py-02-diccionarios',
+    trackId: 'python-esencial',
+    order: 2,
+    type: 'coding_challenge',
+    title: 'Diccionarios Seguros: Conteo de Palabras',
+    estimatedMinutes: 9,
+    solutionFilename: 'conteo.py',
+    conceptSummaryMd:
+      'Para contar frecuencias sin lanzar `KeyError`, en Python se usa `diccionario.get(clave, 0) + 1`.',
+    files: [
+      {
+        name: 'conteo.py',
+        language: 'python',
+        content: `def contar_palabras(texto):
+    frecuencias = {}
+    # Divide texto con .split(), recorre cada palabra y usa frecuencias.get(p, 0) + 1
+    return frecuencias
+
+print(contar_palabras("zynk ide code zynk"))
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 'pd1', label: 'Divide el texto con .split()' },
+      { id: 'pd2', label: 'Usa .get(..., 0) para evitar KeyError' },
+      { id: 'pd3', label: 'Devuelve el diccionario frecuencias' },
+    ],
+    hints: [
+      'Recorre `for p in texto.split():` y dentro asigna `frecuencias[p] = frecuencias.get(p, 0) + 1`.',
+    ],
+    flowNodes: [
+      { id: 'n1', label: 'texto.split()', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: 'frecuencias.get(p, 0) + 1', kind: 'action', x: 30, y: 110 },
+      { id: 'n3', label: 'return frecuencias', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) => {
+      const noComments = code.replace(/#.*$/gm, '');
+      return checkList([
+        { id: 'pd1', label: 'Divide el texto con .split()', ok: /\.split\(/.test(noComments) },
+        { id: 'pd2', label: 'Usa .get(..., 0) para evitar KeyError', ok: /\.get\([^,]+,\s*0\s*\)/.test(noComments) },
+        { id: 'pd3', label: 'Devuelve el diccionario frecuencias', ok: /return\s+frecuencias/.test(noComments) },
+      ]);
+    },
+  },
+
+  // ============== TRACK 5: SQL Y BASES DE DATOS ==============
+  {
+    id: 'sql-01-select',
+    trackId: 'sql-bases-datos',
+    order: 1,
+    type: 'coding_challenge',
+    title: 'SELECT, WHERE y ORDER BY',
+    estimatedMinutes: 7,
+    solutionFilename: 'query.sql',
+    conceptSummaryMd:
+      'Las consultas SQL seleccionan columnas explícitas (`SELECT`), filtran filas (`WHERE`) y ordenan el resultado (`ORDER BY ... DESC`).',
+    files: [
+      {
+        name: 'query.sql',
+        language: 'sql',
+        content: `-- Obtén id, username y xp de la tabla usuarios
+-- solo donde activo = true, ordenados por xp de mayor a menor (ORDER BY xp DESC)
+`,
+      },
+      {
+        name: 'schema.md',
+        language: 'markdown',
+        readOnly: true,
+        content: `# Tabla: usuarios
+- id (uuid)
+- username (text)
+- xp (integer)
+- activo (boolean)
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 's1', label: 'Selecciona id, username, xp FROM usuarios' },
+      { id: 's2', label: 'Filtra con WHERE activo = true (o 1)' },
+      { id: 's3', label: 'Ordena con ORDER BY xp DESC' },
+    ],
+    hints: [
+      'Ejemplo: `SELECT id, username, xp FROM usuarios WHERE activo = true ORDER BY xp DESC;`',
+    ],
+    flowNodes: [
+      { id: 'n1', label: 'SELECT id, username, xp FROM usuarios', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: 'WHERE activo = true', kind: 'branch', x: 30, y: 110 },
+      { id: 'n3', label: 'ORDER BY xp DESC', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) => {
+      const noComments = code.replace(/--.*$/gm, '');
+      return checkList([
+        {
+          id: 's1',
+          label: 'Selecciona id, username, xp FROM usuarios',
+          ok: /SELECT[\s\S]*\bid\b[\s\S]*\busername\b[\s\S]*\bxp\b[\s\S]*FROM\s+usuarios/i.test(noComments),
+        },
+        { id: 's2', label: 'Filtra con WHERE activo = true (o 1)', ok: /WHERE[\s\S]*activo\s*=\s*(true|1)/i.test(noComments) },
+        { id: 's3', label: 'Ordena con ORDER BY xp DESC', ok: /ORDER\s+BY[\s\S]*\bxp\b\s+DESC/i.test(noComments) },
+      ]);
+    },
+  },
+  {
+    id: 'sql-02-join',
+    trackId: 'sql-bases-datos',
+    order: 2,
+    type: 'coding_challenge',
+    title: 'Agregaciones con JOIN y GROUP BY',
+    estimatedMinutes: 10,
+    solutionFilename: 'reporte.sql',
+    conceptSummaryMd:
+      '`JOIN` relaciona tablas por clave foránea y `GROUP BY` junto a `COUNT(*)` resume totales por categoría.',
+    files: [
+      {
+        name: 'reporte.sql',
+        language: 'sql',
+        content: `-- Cuenta cuántas misiones completó cada track:
+-- Haz SELECT t.title, COUNT(*) AS total FROM tracks t
+-- JOIN progreso p ON p.track_id = t.id
+-- GROUP BY t.id, t.title;
+`,
+      },
+      {
+        name: 'schema.md',
+        language: 'markdown',
+        readOnly: true,
+        content: `# Tablas
+- tracks (id, title)
+- progreso (id, user_id, track_id)
+`,
+      },
+    ],
+    testsSummary: [
+      { id: 'sj1', label: 'Usa COUNT(...) y FROM tracks' },
+      { id: 'sj2', label: 'Une con JOIN progreso ON ...' },
+      { id: 'sj3', label: 'Agrupa resultados con GROUP BY' },
+    ],
+    hints: [
+      '`SELECT t.title, COUNT(*) AS total FROM tracks t JOIN progreso p ON p.track_id = t.id GROUP BY t.id, t.title;`',
+    ],
+    flowNodes: [
+      { id: 'n1', label: 'FROM tracks JOIN progreso', kind: 'input', x: 30, y: 20 },
+      { id: 'n2', label: 'COUNT(*)', kind: 'action', x: 30, y: 110 },
+      { id: 'n3', label: 'GROUP BY', kind: 'action', x: 30, y: 200 },
+    ],
+    testHarness: '',
+    evaluateFallback: (code) => {
+      const noComments = code.replace(/--.*$/gm, '');
+      return checkList([
+        { id: 'sj1', label: 'Usa COUNT(...) y FROM tracks', ok: /SELECT[\s\S]*COUNT\s*\(/i.test(noComments) && /FROM\s+tracks/i.test(noComments) },
+        { id: 'sj2', label: 'Une con JOIN progreso ON ...', ok: /JOIN\s+progreso[\s\S]*\bON\b/i.test(noComments) },
+        { id: 'sj3', label: 'Agrupa resultados con GROUP BY', ok: /GROUP\s+BY/i.test(noComments) },
+      ]);
+    },
   },
 ];
 

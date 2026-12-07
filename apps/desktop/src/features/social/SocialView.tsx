@@ -383,7 +383,7 @@ export function SocialView() {
               </div>
             )}
 
-            <div className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
+            <div className="divide-y divide-white/[0.06]" style={{ borderColor: 'var(--border-hairline)' }}>
               {friends.length === 0 ? (
                 <div className="py-5 text-xs text-[var(--text-muted)]">
                   {currentUser
@@ -538,7 +538,7 @@ export function SocialView() {
                 Todavía no hay snippets compartidos en tu red.
               </div>
             ) : (
-              <div className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
+              <div className="divide-y divide-white/[0.06]" style={{ borderColor: 'var(--border-hairline)' }}>
                 {snippetFeed.map((s) => (
                   <button
                     key={s.slug}
