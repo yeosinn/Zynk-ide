@@ -1,5 +1,7 @@
 use crate::cmd_util::silent_command;
 use serde::Serialize;
+use serde_json::Value;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -225,6 +227,81 @@ pub fn load_workspace_ts_context(root_path: String) -> Result<Vec<WorkspaceConte
                         path: dts_rel.to_string(),
                         content,
                     });
+                }
+            }
+        }
+    }
+
+    // Also load self-contained .d.ts entry files for packages listed in package.json when node_modules exists
+    if root.join("node_modules").is_dir() {
+        if let Some(pkg_ctx) = context_files
+            .iter()
+            .find(|c| c.path.eq_ignore_ascii_case("package.json"))
+            .cloned()
+        {
+            if let Ok(pkg_val) = serde_json::from_str::<Value>(&pkg_ctx.content) {
+                let mut pkg_names: HashSet<String> = HashSet::new();
+                for section in ["dependencies", "devDependencies", "peerDependencies"] {
+                    if let Some(obj) = pkg_val.get(section).and_then(|v| v.as_object()) {
+                        for k in obj.keys() {
+                            if !k.starts_with("@types/") && k != "react" && k != "react-dom" {
+                                pkg_names.insert(k.clone());
+                            }
+                        }
+                    }
+                }
+                let mut loaded_pkg_dts = 0usize;
+                for pkg_name in pkg_names {
+                    if loaded_pkg_dts >= 35 {
+                        break;
+                    }
+                    let pkg_dir = root.join("node_modules").join(&pkg_name);
+                    let mut candidate_rel: Option<String> = None;
+                    if let Ok(sub_pkg_raw) = fs::read_to_string(pkg_dir.join("package.json")) {
+                        if let Ok(sub_val) = serde_json::from_str::<Value>(&sub_pkg_raw) {
+                            let explicit = sub_val
+                                .get("types")
+                                .or_else(|| sub_val.get("typings"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.trim_start_matches("./").to_string());
+                            if let Some(rel) = explicit {
+                                candidate_rel = Some(rel);
+                            }
+                        }
+                    }
+                    let fallbacks = [
+                        candidate_rel,
+                        Some("index.d.ts".to_string()),
+                        Some("dist/index.d.ts".to_string()),
+                    ];
+                    for rel_opt in fallbacks.into_iter().flatten() {
+                        let dts_path = pkg_dir.join(&rel_opt);
+                        if let Ok(meta) = fs::metadata(&dts_path) {
+                            if meta.len() <= 220 * 1024 {
+                                if let Ok(content) = fs::read_to_string(&dts_path) {
+                                    // Skip files that depend on relative sub-declaration imports not bundled here
+                                    let has_rel = content.contains("from './")
+                                        || content.contains("from \"./")
+                                        || content.contains("from '../")
+                                        || content.contains("from \"../")
+                                        || content.contains("reference path=");
+                                    if !has_rel {
+                                        let virtual_rel = format!(
+                                            "node_modules/{}/{}",
+                                            pkg_name,
+                                            rel_opt.replace('\\', "/")
+                                        );
+                                        context_files.push(WorkspaceContextFile {
+                                            path: virtual_rel,
+                                            content,
+                                        });
+                                        loaded_pkg_dts += 1;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -43,6 +43,7 @@ import {
   type ZynkThemeDefinition,
 } from './themes';
 import {
+  refreshWorkspaceLiveImports,
   registerMonacoTheme,
   registerWorkspaceSnippets,
   syncWorkspaceContextToMonaco,
@@ -179,6 +180,7 @@ const DEFAULT_AI_CONFIG: AiTutorConfig = {
 };
 
 let reloadExtensionsQueue: Promise<void> = Promise.resolve();
+let liveImportsTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const DEFAULT_IDE_SETTINGS: IdeSettings = {
   autoSave: 'afterDelay',
@@ -1530,6 +1532,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           ]) => {
             if (get().workspaceRoot !== folder) return;
             syncWorkspaceContextToMonaco(tsContext);
+            refreshWorkspaceLiveImports(get().workspaceFileContents);
 
             const scripts = [...initialScripts];
             const pkgCtx = tsContext.find((f) => f.path === 'package.json');
@@ -1721,6 +1724,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         focusedEditorGroup: 'left',
       };
     });
+    refreshWorkspaceLiveImports(get().workspaceFileContents);
   },
 
   moveWorkspaceItem: async (fromPath, targetDirPath) => {
@@ -1971,7 +1975,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
   closeGitDiff: () => set({ gitDiffPreview: null }),
 
-  updateWorkspaceFileContent: (content, targetPath) =>
+  updateWorkspaceFileContent: (content, targetPath) => {
     set((s) => {
       const path =
         targetPath ??
@@ -1986,7 +1990,14 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           [path]: content,
         },
       };
-    }),
+    });
+    if (content.includes('import ') || content.includes('export ')) {
+      if (liveImportsTimer) clearTimeout(liveImportsTimer);
+      liveImportsTimer = setTimeout(() => {
+        refreshWorkspaceLiveImports(get().workspaceFileContents);
+      }, 450);
+    }
+  },
 
   saveFileByPath: async (filePath, silent = false) => {
     const s = get();
