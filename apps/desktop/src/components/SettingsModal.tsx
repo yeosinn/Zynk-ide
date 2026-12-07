@@ -14,7 +14,13 @@ import {
 } from 'lucide-react';
 import type { AiTutorConfig, AutoSaveMode, LanguageCode } from '@zynkide/shared';
 import { checkServerHealth } from '../core/apiClient';
-import { detectOllamaModels } from '../core/aiEngine';
+import {
+  AI_PROVIDER_DEFAULTS,
+  detectOllamaModels,
+  GROQ_RECOMMENDED_MODELS,
+  sanitizeAiConfig,
+  testAiConnection,
+} from '../core/aiEngine';
 import { isTauriEnvironment } from '../core/bridge';
 import { LANGUAGE_LABELS, useT } from '../core/i18n';
 import { DEFAULT_IDE_SETTINGS, useZynkStore } from '../core/store';
@@ -33,6 +39,7 @@ export function SettingsModal() {
     iconStyle,
     pureCodeMode,
     gitIdentity,
+    githubPat,
     githubUser,
     appInfo,
     updateAvailable,
@@ -62,10 +69,13 @@ export function SettingsModal() {
   const [healthText, setHealthText] = useState<string | null>(null);
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [checkingOllama, setCheckingOllama] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestStatus, setAiTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     if (settingsOpen) {
-      setAiForm(aiConfig);
+      setAiForm(sanitizeAiConfig(aiConfig));
+      setAiTestStatus(null);
       setGitName(gitIdentity.name);
       setGitEmail(gitIdentity.email);
       setSection(settingsSection);
@@ -90,23 +100,38 @@ export function SettingsModal() {
   };
 
   const handleProviderChange = (provider: AiTutorConfig['provider']) => {
-    const presets: Record<AiTutorConfig['provider'], { baseUrl: string; model: string }> = {
-      none: { baseUrl: '', model: '' },
-      ollama: { baseUrl: 'http://localhost:11434', model: 'qwen2.5-coder:7b' },
-      groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
-      gemini: { baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.5-flash' },
-      github_models: { baseUrl: 'https://models.inference.ai.azure.com', model: 'gpt-4o-mini' },
-      claude: { baseUrl: 'https://api.anthropic.com', model: 'claude-3-5-sonnet-latest' },
-      openai_compatible: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-    };
+    const preset = AI_PROVIDER_DEFAULTS[provider] ?? AI_PROVIDER_DEFAULTS.none;
+    setAiTestStatus(null);
     setAiForm((prev) => ({
       ...prev,
       provider,
-      baseUrl: presets[provider].baseUrl,
-      model: presets[provider].model,
+      baseUrl: preset.baseUrl,
+      model: preset.model,
     }));
     if (provider === 'ollama') {
-      void handleScanOllama(presets.ollama.baseUrl);
+      void handleScanOllama(preset.baseUrl);
+    }
+  };
+
+  const handleTestAi = async () => {
+    const cleaned = sanitizeAiConfig(aiForm);
+    setAiForm(cleaned);
+    setTestingAi(true);
+    setAiTestStatus(null);
+    try {
+      await saveAiConfig(cleaned);
+      const res = await testAiConnection(cleaned, githubPat);
+      setAiTestStatus({
+        ok: true,
+        text: `Conectado (${res.model}) · Respuesta: ${res.reply.slice(0, 60)}`,
+      });
+      pushToast('success', `IA conectada correctamente (${cleaned.provider})`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAiTestStatus({ ok: false, text: msg });
+      pushToast('error', msg);
+    } finally {
+      setTestingAi(false);
     }
   };
 
@@ -138,7 +163,9 @@ export function SettingsModal() {
   };
 
   const handleSaveAndClose = async () => {
-    await saveAiConfig(aiForm);
+    const cleaned = sanitizeAiConfig(aiForm);
+    setAiForm(cleaned);
+    await saveAiConfig(cleaned);
     if (gitName.trim() && gitEmail.trim() && (gitName !== gitIdentity.name || gitEmail !== gitIdentity.email)) {
       await saveGitIdentity(gitName, gitEmail).catch(() => {});
     }
@@ -701,6 +728,24 @@ export function SettingsModal() {
                         ))}
                       </div>
                     )}
+                    {aiForm.provider === 'groq' && (
+                      <div className="flex flex-wrap gap-1">
+                        {GROQ_RECOMMENDED_MODELS.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setAiForm({ ...aiForm, model: m })}
+                            className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                              aiForm.model === m
+                                ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-300'
+                                : 'border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {aiForm.provider !== 'ollama' && (
                       <input
                         type="password"
@@ -715,6 +760,26 @@ export function SettingsModal() {
                         style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                       />
                     )}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleTestAi()}
+                        disabled={testingAi}
+                        className="flex items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-500/15 px-3 py-1 text-[11px] font-medium text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {testingAi ? 'Probando conexión...' : 'Guardar y probar conexión IA'}
+                      </button>
+                      {aiTestStatus && (
+                        <span
+                          className={`text-[11px] ${
+                            aiTestStatus.ok ? 'text-emerald-400' : 'text-red-400'
+                          }`}
+                        >
+                          {aiTestStatus.text}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
               </section>
@@ -786,7 +851,7 @@ export function SettingsModal() {
                   style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
                 >
                   <span>
-                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.3.0'}
+                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.4.0'}
                   </span>
                   {isTauriEnvironment() &&
                     (updateAvailable ? (

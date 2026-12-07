@@ -126,8 +126,9 @@ export function activateZynkExtensions(
               run: () => void | Promise<void>;
             }) => {
               if (!def?.id || typeof def.run !== 'function') return;
-              commands.push({
-                id: `${ext.manifest.id}:${def.id}`,
+              const fullId = `${ext.manifest.id}:${def.id}`;
+              const entry: ExtensionRegisteredCommand = {
+                id: fullId,
                 extensionId: ext.manifest.id,
                 title: def.title || def.id,
                 shortcut: def.shortcut,
@@ -139,7 +140,10 @@ export function activateZynkExtensions(
                     ctx.showToast('error', `Extensión ${ext.manifest.name}: ${String(err)}`);
                   }
                 },
-              });
+              };
+              const existing = commands.findIndex((c) => c.id === fullId);
+              if (existing >= 0) commands[existing] = entry;
+              else commands.push(entry);
             },
           },
           editor: {
@@ -199,11 +203,14 @@ export function activateZynkExtensions(
           menus: {
             registerEditorAction: (def: { commandId: string; title: string }) => {
               if (!def?.commandId || !def?.title) return;
-              editorActions.push({
-                extId: ext.manifest.id,
-                commandId: `${ext.manifest.id}:${def.commandId}`,
-                title: def.title,
-              });
+              const fullId = `${ext.manifest.id}:${def.commandId}`;
+              if (!editorActions.some((a) => a.commandId === fullId)) {
+                editorActions.push({
+                  extId: ext.manifest.id,
+                  commandId: fullId,
+                  title: def.title,
+                });
+              }
             },
           },
           ui: {
@@ -231,15 +238,23 @@ export function activateZynkExtensions(
         };
 
         const jsBody = ext.mainCode
+          .replace(/export\s+default\s+function\s+activate/g, 'function activate')
           .replace(/export\s+function\s+activate/g, 'function activate')
-          .replace(/export\s+default\s+activate\s*;?/g, '');
+          .replace(/export\s+default\s+activate\s*;?/g, '')
+          .replace(/export\s*\{[^}]*\}\s*;?/g, '');
 
+        const mod = { exports: {} as unknown };
         const factory = new Function(
           'zynk',
           'console',
-          `"use strict";\n${jsBody}\nif (typeof activate === 'function') activate(zynk);`
+          'module',
+          'exports',
+          `"use strict";\n${jsBody}\n` +
+            `if (typeof activate === 'function') activate(zynk);\n` +
+            `else if (typeof module.exports === 'function') module.exports(zynk);\n` +
+            `else if (module.exports && typeof module.exports.activate === 'function') module.exports.activate(zynk);`
         );
-        factory(sandboxApi, sandboxApi.console);
+        factory(sandboxApi, sandboxApi.console, mod, mod.exports);
         pushLog(ext.manifest.id, 'info', `Activada v${ext.manifest.version}`);
       } catch (err) {
         pushLog(ext.manifest.id, 'error', `Fallo de activación: ${String(err)}`);

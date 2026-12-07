@@ -264,25 +264,25 @@ export function StatusBar() {
           </button>
         )}
 
-        <button
-          onClick={() => setPureCodeMode(!pureCodeMode)}
-          className={`flex items-center gap-1 transition hover:text-[var(--text-primary)] ${
-            pureCodeMode ? 'text-amber-400' : ''
-          }`}
-          title="Alternar Modo Puro Código (sin IA)"
-        >
-          {pureCodeMode ? (
-            <>
-              <EyeOff className="h-3 w-3" />
-              Puro Código
-            </>
-          ) : (
-            <>
-              <Sparkles className="h-3 w-3 text-indigo-400" />
-              IA: {aiConfig.provider === 'none' ? 'Sin configurar' : aiConfig.provider}
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setSettingsOpen(true, 'ai')}
+            className="flex items-center gap-1 transition hover:text-[var(--text-primary)]"
+            title="Configurar proveedor o modelo de IA"
+          >
+            <Sparkles className="h-3 w-3 text-indigo-400" />
+            IA: {aiConfig.provider === 'none' ? 'Sin configurar' : `${aiConfig.provider}${aiConfig.model ? ` · ${aiConfig.model}` : ''}`}
+          </button>
+          <button
+            onClick={() => setPureCodeMode(!pureCodeMode)}
+            className={`rounded px-1 py-0.5 transition hover:bg-white/[0.06] ${
+              pureCodeMode ? 'text-amber-400' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
+            title="Alternar Modo Puro Código (sin IA)"
+          >
+            <EyeOff className="h-2.5 w-2.5" />
+          </button>
+        </div>
 
         <button
           onClick={() => setIconStyle(iconStyle === 'colored' ? 'mono' : 'colored')}
@@ -318,9 +318,9 @@ export function StatusBar() {
           </button>
         )}
 
-        {extensionStatusBadges.map((badge) => (
+        {extensionStatusBadges.map((badge, idx) => (
           <button
-            key={badge.extId}
+            key={`${badge.extId}-${badge.commandId ?? idx}`}
             onClick={() => {
               const cmd = extensionCommands.find((c) => c.id === badge.commandId);
               if (cmd) void cmd.run();

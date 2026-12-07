@@ -55,9 +55,102 @@ async function fetchWithRetry(
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
+export const AI_PROVIDER_DEFAULTS: Record<
+  AiTutorConfig['provider'],
+  { baseUrl: string; model: string }
+> = {
+  none: { baseUrl: '', model: '' },
+  ollama: { baseUrl: 'http://localhost:11434', model: 'qwen2.5-coder:7b' },
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  gemini: { baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.5-flash' },
+  github_models: { baseUrl: 'https://models.inference.ai.azure.com', model: 'gpt-4o-mini' },
+  claude: { baseUrl: 'https://api.anthropic.com', model: 'claude-3-5-sonnet-latest' },
+  openai_compatible: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+};
+
+export const GROQ_RECOMMENDED_MODELS = [
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'qwen/qwen3-32b',
+];
+
+export function normalizeProviderBaseUrl(
+  provider: AiTutorConfig['provider'],
+  rawUrl?: string
+): string {
+  const def = AI_PROVIDER_DEFAULTS[provider]?.baseUrl ?? '';
+  let base = (rawUrl ?? '').trim().replace(/\/+$/, '');
+  base = base.replace(/\/(chat\/completions|models|api\/chat|api\/tags)$/i, '');
+
+  if (provider === 'none') return '';
+  if (provider === 'groq') {
+    if (!base || /localhost|127\.0\.0\.1|generativelanguage|anthropic|openai\.com|azure/i.test(base) || !/groq\.com/i.test(base)) {
+      return AI_PROVIDER_DEFAULTS.groq.baseUrl;
+    }
+    if (/^https?:\/\/api\.groq\.com$/i.test(base)) {
+      return 'https://api.groq.com/openai/v1';
+    }
+    if (/^https?:\/\/api\.groq\.com\/openai$/i.test(base)) {
+      return 'https://api.groq.com/openai/v1';
+    }
+    return base;
+  }
+  if (provider === 'github_models') {
+    if (!base || /localhost|127\.0\.0\.1|groq\.com|generativelanguage|anthropic|openai\.com/i.test(base)) {
+      return AI_PROVIDER_DEFAULTS.github_models.baseUrl;
+    }
+    return base;
+  }
+  if (provider === 'ollama') {
+    if (!base || /groq\.com|openai\.com|generativelanguage|anthropic|azure/i.test(base)) {
+      return AI_PROVIDER_DEFAULTS.ollama.baseUrl;
+    }
+    return base;
+  }
+  if (provider === 'gemini') return AI_PROVIDER_DEFAULTS.gemini.baseUrl;
+  if (provider === 'claude') return AI_PROVIDER_DEFAULTS.claude.baseUrl;
+
+  if (!base || /^https?:\/\/(localhost|127\.0\.0\.1):11434$/i.test(base)) {
+    return def;
+  }
+  return base;
+}
+
+export function sanitizeAiConfig(cfg: AiTutorConfig): AiTutorConfig {
+  const def = AI_PROVIDER_DEFAULTS[cfg.provider] ?? AI_PROVIDER_DEFAULTS.none;
+  return {
+    provider: cfg.provider,
+    baseUrl: normalizeProviderBaseUrl(cfg.provider, cfg.baseUrl),
+    model: (cfg.model ?? '').trim() || def.model,
+    apiKey: (cfg.apiKey ?? '').trim(),
+  };
+}
+
+async function readHttpErrorDetail(res: Response): Promise<string> {
+  try {
+    const text = (await res.text()).trim();
+    if (!text) return '';
+    try {
+      const json = JSON.parse(text) as {
+        error?: { message?: string; code?: string };
+        message?: string;
+        detail?: string;
+      };
+      const msg = json.error?.message || json.message || json.detail || text;
+      const code = json.error?.code ? `[${json.error.code}] ` : '';
+      return `${code}${msg}`.slice(0, 180);
+    } catch {
+      return text.slice(0, 180);
+    }
+  } catch {
+    return '';
+  }
+}
+
 export async function detectOllamaModels(baseUrl = 'http://localhost:11434'): Promise<string[]> {
   try {
-    const base = baseUrl.replace(/\/+$/, '');
+    const base = normalizeProviderBaseUrl('ollama', baseUrl);
     const res = await fetch(`${base}/api/tags`);
     if (!res.ok) return [];
     const data = (await res.json()) as { models?: { name: string }[] };
@@ -83,7 +176,7 @@ export async function runUnifiedAi(params: {
   signal?: AbortSignal;
 }): Promise<AiChatMessage> {
   const {
-    config,
+    config: rawConfig,
     githubPatFallback,
     mode,
     filename,
@@ -97,6 +190,7 @@ export async function runUnifiedAi(params: {
     question,
     signal,
   } = params;
+  const config = sanitizeAiConfig(rawConfig);
 
   if (config.provider === 'none') {
     throw new Error('Configura primero una IA (Groq gratis, Gemini gratis, GitHub Models u Ollama) en Ajustes (Ctrl+,).');
@@ -138,7 +232,7 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
   let rawReply = '';
 
   if (config.provider === 'ollama') {
-    const base = (config.baseUrl || 'http://localhost:11434').replace(/\/+$/, '');
+    const base = normalizeProviderBaseUrl('ollama', config.baseUrl);
     const res = await fetchWithRetry(
       `${base}/api/chat`,
       {
@@ -159,7 +253,10 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
       },
       signal
     );
-    if (!res.ok) throw new Error(`Ollama respondió HTTP ${res.status}`);
+    if (!res.ok) {
+      const detail = await readHttpErrorDetail(res);
+      throw new Error(`Ollama respondió HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
+    }
     const data = (await res.json()) as { message?: { content?: string } };
     rawReply = data.message?.content?.trim() || 'Sin respuesta';
   } else if (config.provider === 'gemini') {
@@ -189,7 +286,10 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
       },
       signal
     );
-    if (!res.ok) throw new Error(`Gemini respondió HTTP ${res.status}`);
+    if (!res.ok) {
+      const detail = await readHttpErrorDetail(res);
+      throw new Error(`Gemini respondió HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
+    }
     const data = (await res.json()) as {
       candidates?: { content?: { parts?: { text?: string }[] } }[];
     };
@@ -226,27 +326,16 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
       },
       signal
     );
-    if (!res.ok) throw new Error(`Claude respondió HTTP ${res.status}`);
+    if (!res.ok) {
+      const detail = await readHttpErrorDetail(res);
+      throw new Error(`Claude respondió HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
+    }
     const data = (await res.json()) as { content?: { text?: string }[] };
     rawReply = data.content?.[0]?.text?.trim() || 'Sin respuesta';
   } else {
-    const presetConfig: Record<string, { baseUrl: string; model: string }> = {
-      groq: {
-        baseUrl: 'https://api.groq.com/openai/v1',
-        model: 'llama-3.3-70b-versatile',
-      },
-      github_models: {
-        baseUrl: 'https://models.inference.ai.azure.com',
-        model: 'gpt-4o-mini',
-      },
-      openai_compatible: {
-        baseUrl: 'https://api.openai.com/v1',
-        model: 'gpt-4o-mini',
-      },
-    };
-    const preset = presetConfig[config.provider] ?? presetConfig.openai_compatible;
+    const preset = AI_PROVIDER_DEFAULTS[config.provider] ?? AI_PROVIDER_DEFAULTS.openai_compatible;
     const effectiveKey =
-      config.apiKey.trim() || (config.provider === 'github_models' ? githubPatFallback?.trim() || '' : '');
+      config.apiKey || (config.provider === 'github_models' ? githubPatFallback?.trim() || '' : '');
     if (!effectiveKey) {
       throw new Error(
         config.provider === 'github_models'
@@ -254,7 +343,9 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
           : 'Falta tu API Key en Ajustes (Ctrl+,).'
       );
     }
-    const base = (config.baseUrl || preset.baseUrl).replace(/\/+$/, '');
+    const base = normalizeProviderBaseUrl(config.provider, config.baseUrl);
+    const endpoint = `${base}/chat/completions`;
+    const activeModel = config.model || preset.model;
     const userContent: unknown =
       images.length > 0 && config.provider !== 'groq'
         ? [
@@ -267,7 +358,7 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
         : userPrompt;
 
     const res = await fetchWithRetry(
-      `${base}/chat/completions`,
+      endpoint,
       {
         method: 'POST',
         headers: {
@@ -275,7 +366,7 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
           Authorization: `Bearer ${effectiveKey}`,
         },
         body: JSON.stringify({
-          model: config.model || preset.model,
+          model: activeModel,
           temperature: 0.25,
           messages: [
             { role: 'system', content: systemPrompt },
@@ -285,7 +376,12 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
       },
       signal
     );
-    if (!res.ok) throw new Error(`Proveedor IA (${config.provider}) respondió HTTP ${res.status}`);
+    if (!res.ok) {
+      const detail = await readHttpErrorDetail(res);
+      throw new Error(
+        `Proveedor IA (${config.provider}) respondió HTTP ${res.status} en ${endpoint} con modelo "${activeModel}"${detail ? `: ${detail}` : ''}`
+      );
+    }
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     rawReply = data.choices?.[0]?.message?.content?.trim() || 'Sin respuesta';
   }
@@ -299,5 +395,28 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
     role: 'assistant',
     content: cleanText || (proposedCode ? 'He preparado una propuesta de cambios. Revísala en el Diff.' : rawReply),
     proposedCode,
+  };
+}
+
+export async function testAiConnection(
+  rawConfig: AiTutorConfig,
+  githubPatFallback?: string | null
+): Promise<{ endpoint: string; model: string; reply: string }> {
+  const clean = sanitizeAiConfig(rawConfig);
+  if (clean.provider === 'none') {
+    throw new Error('Selecciona primero un proveedor IA.');
+  }
+  const msg = await runUnifiedAi({
+    mode: 'tutor',
+    config: clean,
+    githubPatFallback,
+    filename: 'ping.ts',
+    code: '// ZynkIDE connection check',
+    question: 'Responde solo con: OK',
+  });
+  return {
+    endpoint: clean.baseUrl || AI_PROVIDER_DEFAULTS[clean.provider].baseUrl,
+    model: clean.model || AI_PROVIDER_DEFAULTS[clean.provider].model,
+    reply: msg.content,
   };
 }

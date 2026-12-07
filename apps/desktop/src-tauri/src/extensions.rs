@@ -182,6 +182,12 @@ pub fn ext_install_package(
     files: HashMap<String, String>,
 ) -> Result<InstalledZynkExtension, String> {
     let safe_id = sanitize_slug(&slug)?;
+    let manifest_raw = files
+        .get("zynk-extension.json")
+        .ok_or_else(|| "El paquete descargado no incluye zynk-extension.json".to_string())?;
+    serde_json::from_str::<ZynkExtensionManifest>(manifest_raw)
+        .map_err(|e| format!("Manifiesto zynk-extension.json inválido: {}", e))?;
+
     let target_dir = global_extensions_root()?.join(&safe_id);
     if target_dir.exists() {
         fs::remove_dir_all(&target_dir).map_err(|e| e.to_string())?;

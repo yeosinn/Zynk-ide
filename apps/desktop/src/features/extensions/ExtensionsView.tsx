@@ -42,6 +42,7 @@ export function ExtensionsView() {
     extensionCommands,
     extensionLogs,
     marketplaceExtensions,
+    busyExtensionSlugs,
     lspServers,
     currentUser,
     setThemeById,
@@ -310,20 +311,41 @@ export function ExtensionsView() {
                             </button>
                           )}
                           {isInstalled ? (
-                            <button
-                              onClick={() => void uninstallInstalledExt(item.slug)}
-                              className="flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
-                            >
-                              <Check className="h-3 w-3" />
-                              Instalada
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => setTab('installed')}
+                                className="flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-400 hover:bg-emerald-500/20"
+                                title="Ver y usar esta extensión en Instaladas"
+                              >
+                                <Check className="h-3 w-3" />
+                                Instalada · Usar
+                              </button>
+                              <button
+                                disabled={busyExtensionSlugs.includes(item.slug)}
+                                onClick={() => void uninstallInstalledExt(item.slug)}
+                                className="rounded border border-[var(--border-hairline)] p-1 text-[var(--text-muted)] hover:border-red-500/40 hover:text-red-400 disabled:opacity-40"
+                                title="Desinstalar extensión"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           ) : (
                             <button
+                              disabled={busyExtensionSlugs.includes(item.slug)}
                               onClick={() => void installMarketplaceExt(item.slug)}
-                              className="flex items-center gap-1 rounded bg-indigo-600 px-3 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
+                              className="flex items-center gap-1 rounded bg-indigo-600 px-3 py-1 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
                             >
-                              <Download className="h-3 w-3" />
-                              Instalar
+                              {busyExtensionSlugs.includes(item.slug) ? (
+                                <>
+                                  <RefreshCw className="h-3 w-3 animate-spin" />
+                                  Instalando...
+                                </>
+                              ) : (
+                                <>
+                                  <Download className="h-3 w-3" />
+                                  Instalar
+                                </>
+                              )}
                             </button>
                           )}
                         </div>
@@ -368,6 +390,13 @@ export function ExtensionsView() {
                     const extCmds = extensionCommands.filter(
                       (c) => c.extensionId === ext.manifest.id
                     );
+                    const extThemes = themes.filter((th) =>
+                      th.id.startsWith(`ext-${ext.manifest.id}-`)
+                    );
+                    const extHasErrors = extensionLogs.some(
+                      (l) => l.extId === ext.manifest.id && l.level === 'error'
+                    );
+                    const isBusy = busyExtensionSlugs.includes(ext.manifest.id);
                     return (
                       <div
                         key={ext.manifest.id}
@@ -380,6 +409,11 @@ export function ExtensionsView() {
                             <span className="font-mono text-[10px] text-[var(--text-muted)]">
                               v{ext.manifest.version} · {ext.scope}
                             </span>
+                            {extHasErrors && (
+                              <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] font-medium text-red-400">
+                                Error en consola
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-[var(--text-secondary)]">
                             {ext.manifest.description}
@@ -394,6 +428,24 @@ export function ExtensionsView() {
                                 >
                                   <Play className="h-2.5 w-2.5" />
                                   {cmd.title}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {enabled && extThemes.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {extThemes.map((th) => (
+                                <button
+                                  key={th.id}
+                                  onClick={() => setThemeById(th.id)}
+                                  className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[10.5px] font-medium transition ${
+                                    themeId === th.id
+                                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  <Palette className="h-2.5 w-2.5" />
+                                  {themeId === th.id ? `Activo: ${th.name}` : `Aplicar ${th.name}`}
                                 </button>
                               ))}
                             </div>
@@ -430,8 +482,9 @@ export function ExtensionsView() {
                             Publicar
                           </button>
                           <button
+                            disabled={isBusy}
                             onClick={() => void toggleExtensionEnabled(ext.manifest.id)}
-                            className={`flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium ${
+                            className={`flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium disabled:opacity-50 ${
                               enabled
                                 ? 'bg-emerald-500/15 text-emerald-400'
                                 : 'border border-[var(--border-hairline)] text-[var(--text-muted)]'
@@ -441,8 +494,9 @@ export function ExtensionsView() {
                             {enabled ? 'Activa' : 'Pausada'}
                           </button>
                           <button
+                            disabled={isBusy}
                             onClick={() => void uninstallInstalledExt(ext.manifest.id)}
-                            className="rounded p-1.5 text-[var(--text-muted)] hover:text-red-400"
+                            className="rounded p-1.5 text-[var(--text-muted)] hover:text-red-400 disabled:opacity-40"
                             title="Desinstalar"
                           >
                             <Trash2 className="h-3.5 w-3.5" />

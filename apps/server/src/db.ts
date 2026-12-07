@@ -599,49 +599,6 @@ async function seedOfficialExtensions(): Promise<void> {
       },
     },
     {
-      slug: 'zynk.todo-scanner',
-      name: 'TODO & FIXME Explorer',
-      author: 'zynk-team',
-      version: '1.0.0',
-      description: 'Escanea etiquetas TODO, FIXME y HACK en los archivos abiertos y genera reporte claro.',
-      category: 'commands',
-      manifest: {
-        id: 'zynk.todo-scanner',
-        name: 'TODO & FIXME Explorer',
-        version: '1.0.0',
-        author: 'zynk-team',
-        description: 'Lista todas las notas TODO/FIXME pendientes.',
-        category: 'commands',
-        permissions: ['editor:read', 'workspace:read', 'commands:register', 'toast'],
-        main: './index.js',
-      },
-      files: {
-        'zynk-extension.json': JSON.stringify({
-          id: 'zynk.todo-scanner',
-          name: 'TODO & FIXME Explorer',
-          version: '1.0.0',
-          author: 'zynk-team',
-          description: 'Escanea TODO/FIXME en tu código.',
-          category: 'commands',
-          permissions: ['editor:read', 'workspace:read', 'commands:register', 'toast'],
-          main: './index.js',
-        }, null, 2),
-        'index.js': `export function activate(zynk) {
-  function scan() {
-    const f = zynk.editor.getActiveFile();
-    if (!f) return zynk.ui.showToast('info', 'Abre un archivo primero');
-    const hits = [];
-    f.content.split(/\\r?\\n/).forEach((line, idx) => {
-      if (/\\b(TODO|FIXME|HACK)\\b/i.test(line)) hits.push('L' + (idx + 1) + ': ' + line.trim());
-    });
-    zynk.ui.showOutput('TODOs en ' + f.name, hits.length ? hits.join('\\n') : 'Sin pendientes TODO/FIXME en este archivo.');
-  }
-  zynk.commands.register({ id: 'scan', title: 'TODO: Escanear pendientes del archivo', run: scan });
-  zynk.statusBar.setBadge({ label: 'TODOs', commandId: 'scan', tooltip: 'Buscar TODO / FIXME' });
-}`,
-      },
-    },
-    {
       slug: 'zynk.git-conventional',
       name: 'Conventional Commits Assistant',
       author: 'zynk-team',
@@ -826,29 +783,29 @@ async function seedOfficialExtensions(): Promise<void> {
       slug: 'zynk.theme-pack-pro',
       name: 'Studio Dark Theme Pack (3 Temas)',
       author: 'zynk-team',
-      version: '1.0.0',
+      version: '1.1.0',
       description: 'Añade Emerald Noir, Rosé Horizon y Midnight Copper al selector de temas de ZynkIDE.',
       category: 'themes',
       manifest: {
         id: 'zynk.theme-pack-pro',
         name: 'Studio Dark Theme Pack (3 Temas)',
-        version: '1.0.0',
+        version: '1.1.0',
         author: 'zynk-team',
         description: '3 temas minimalistas de alto contraste.',
         category: 'themes',
         permissions: ['toast'],
-        contributes: { themes: ['./emerald.json', './rose.json'] },
+        contributes: { themes: ['./emerald.json', './rose.json', './copper.json'] },
       },
       files: {
         'zynk-extension.json': JSON.stringify({
           id: 'zynk.theme-pack-pro',
           name: 'Studio Dark Theme Pack (3 Temas)',
-          version: '1.0.0',
+          version: '1.1.0',
           author: 'zynk-team',
           description: 'Pack multi-tema oscuro.',
           category: 'themes',
           permissions: ['toast'],
-          contributes: { themes: ['./emerald.json', './rose.json'] },
+          contributes: { themes: ['./emerald.json', './rose.json', './copper.json'] },
         }, null, 2),
         'emerald.json': JSON.stringify({
           name: 'Emerald Noir',
@@ -860,6 +817,427 @@ async function seedOfficialExtensions(): Promise<void> {
           type: 'dark',
           colors: { 'editor.background': '#130e14', 'sideBar.background': '#0d090e', 'editor.foreground': '#fdf2f8', 'button.background': '#f43f5e' },
         }, null, 2),
+        'copper.json': JSON.stringify({
+          name: 'Midnight Copper',
+          type: 'dark',
+          colors: { 'editor.background': '#120d0a', 'sideBar.background': '#0b0705', 'editor.foreground': '#fff7ed', 'button.background': '#f97316' },
+        }, null, 2),
+      },
+    },
+    {
+      slug: 'zynk.color-tools',
+      name: 'Color Converter & CSS Palette',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Convierte colores #HEX <-> rgb() en la selección e inserta variables CSS :root listas.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.color-tools',
+        name: 'Color Converter & CSS Palette',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Conversor rápido de colores HEX y RGB + paleta CSS.',
+        category: 'commands',
+        permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.color-tools',
+          name: 'Color Converter & CSS Palette',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Conversor rápido de colores HEX y RGB.',
+          category: 'commands',
+          permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  function convertColor() {
+    const sel = (zynk.editor.getSelection() || '').trim();
+    if (!sel) return zynk.ui.showToast('info', 'Selecciona un color #HEX o rgb(...) primero');
+    const hexMatch = sel.match(/^#?([0-9a-fA-F]{6})$/);
+    if (hexMatch) {
+      const h = hexMatch[1];
+      const r = parseInt(h.slice(0, 2), 16);
+      const g = parseInt(h.slice(2, 4), 16);
+      const b = parseInt(h.slice(4, 6), 16);
+      zynk.editor.replaceSelection('rgb(' + r + ', ' + g + ', ' + b + ')');
+      return zynk.ui.showToast('success', 'Convertido a rgb(' + r + ', ' + g + ', ' + b + ')');
+    }
+    const rgbMatch = sel.match(/rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/i);
+    if (rgbMatch) {
+      const toHex = (n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0');
+      const hex = '#' + toHex(rgbMatch[1]) + toHex(rgbMatch[2]) + toHex(rgbMatch[3]);
+      zynk.editor.replaceSelection(hex);
+      return zynk.ui.showToast('success', 'Convertido a ' + hex);
+    }
+    zynk.ui.showToast('error', 'Formato no reconocido. Usa #RRGGBB o rgb(r, g, b)');
+  }
+  zynk.commands.register({ id: 'convert', title: 'Color: Convertir #HEX <-> rgb()', run: convertColor });
+  zynk.commands.register({
+    id: 'palette',
+    title: 'Color: Insertar variables CSS :root',
+    run: () => {
+      zynk.editor.insertAtCursor(':root {\\n  --bg: #090a0d;\\n  --surface: #11141d;\\n  --accent: #6366f1;\\n  --text: #f3f4f6;\\n}\\n');
+      zynk.ui.showToast('success', 'Paleta CSS insertada');
+    }
+  });
+  zynk.menus.registerEditorAction({ commandId: 'convert', title: 'Convertir color #HEX <-> RGB' });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.env-secret-guard',
+      name: 'Env & Secret Guard',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Detecta API keys o tokens expuestos en el archivo actual y genera .env.example seguro.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.env-secret-guard',
+        name: 'Env & Secret Guard',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Detector de secretos y generador de .env.example.',
+        category: 'commands',
+        permissions: ['editor:read', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.env-secret-guard',
+          name: 'Env & Secret Guard',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Detector de secretos y generador de .env.example.',
+          category: 'commands',
+          permissions: ['editor:read', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'scan',
+    title: 'Security: Buscar API keys expuestas',
+    run: () => {
+      const f = zynk.editor.getActiveFile();
+      if (!f) return;
+      const rules = [
+        { name: 'Groq Key', re: /gsk_[A-Za-z0-9]{12,}/ },
+        { name: 'GitHub PAT', re: /gh[ps]_[A-Za-z0-9]{16,}/ },
+        { name: 'Google API Key', re: /AIza[0-9A-Za-z\\-_]{20,}/ },
+        { name: 'OpenAI/Secret Key', re: /sk-[A-Za-z0-9\\-_]{16,}/ },
+        { name: 'Postgres URI', re: /postgres(?:ql)?:\\/\\/[^\\s'"]+/ }
+      ];
+      const hits = [];
+      f.content.split(/\\r?\\n/).forEach((line, idx) => {
+        rules.forEach((r) => {
+          if (r.re.test(line)) hits.push('L' + (idx + 1) + ' · ' + r.name);
+        });
+      });
+      zynk.ui.showOutput(
+        'Escaneo de secretos · ' + f.name,
+        hits.length ? 'Posibles credenciales detectadas:\\n\\n' + hits.join('\\n') : 'Sin credenciales o tokens obvios detectados.'
+      );
+    }
+  });
+  zynk.commands.register({
+    id: 'env-example',
+    title: 'Env: Generar .env.example sin valores',
+    run: () => {
+      const f = zynk.editor.getActiveFile();
+      if (!f) return;
+      const out = f.content
+        .split(/\\r?\\n/)
+        .map((line) => {
+          if (!line.trim() || line.trim().startsWith('#')) return line;
+          const eq = line.indexOf('=');
+          return eq > 0 ? line.slice(0, eq + 1) : line;
+        })
+        .join('\\n');
+      zynk.ui.showOutput('.env.example generado', out);
+    }
+  });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.case-text-magic',
+      name: 'Case Converter & Line Sorter',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Alterna la selección entre camelCase, snake_case, kebab-case y UPPER_CASE u ordena líneas.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.case-text-magic',
+        name: 'Case Converter & Line Sorter',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Transformaciones rápidas de texto y ordenación de líneas.',
+        category: 'commands',
+        permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.case-text-magic',
+          name: 'Case Converter & Line Sorter',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Transformaciones de texto y ordenación de líneas.',
+          category: 'commands',
+          permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  function cycleCase() {
+    const sel = (zynk.editor.getSelection() || '').trim();
+    if (!sel) return zynk.ui.showToast('info', 'Selecciona una variable o frase primero');
+    const words = sel.replace(/([a-z])([A-Z])/g, '$1 $2').split(/[^a-zA-Z0-9]+/).filter(Boolean).map((w) => w.toLowerCase());
+    if (!words.length) return;
+    let next = words.join('_');
+    if (sel.includes('_') && sel === sel.toLowerCase()) {
+      next = words.join('-');
+    } else if (sel.includes('-')) {
+      next = words.join('_').toUpperCase();
+    } else if (sel === sel.toUpperCase()) {
+      next = words.map((w, i) => (i === 0 ? w : w[0].toUpperCase() + w.slice(1))).join('');
+    }
+    zynk.editor.replaceSelection(next);
+    zynk.ui.showToast('success', 'Convertido a: ' + next);
+  }
+  zynk.commands.register({ id: 'toggle-case', title: 'Texto: Cambiar Case (camel/snake/kebab)', run: cycleCase });
+  zynk.commands.register({
+    id: 'sort-lines',
+    title: 'Texto: Ordenar líneas y quitar duplicados',
+    run: () => {
+      const sel = zynk.editor.getSelection();
+      const f = zynk.editor.getActiveFile();
+      const raw = sel || (f ? f.content : '');
+      if (!raw) return;
+      const next = Array.from(new Set(raw.split(/\\r?\\n/))).sort((a, b) => a.localeCompare(b)).join('\\n');
+      if (sel) zynk.editor.replaceSelection(next);
+      else zynk.editor.setContent(next);
+      zynk.ui.showToast('success', 'Líneas ordenadas sin duplicados');
+    }
+  });
+  zynk.menus.registerEditorAction({ commandId: 'toggle-case', title: 'Cambiar Case (camel/snake/kebab)' });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.import-clean-sort',
+      name: 'ES/TS Import Organizer',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Agrupa y ordena imports en TypeScript/JavaScript separando paquetes externos de rutas relativas.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.import-clean-sort',
+        name: 'ES/TS Import Organizer',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Organiza imports al inicio de archivos JS/TS.',
+        category: 'commands',
+        permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.import-clean-sort',
+          name: 'ES/TS Import Organizer',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Organizador de imports JS/TS.',
+          category: 'commands',
+          permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  function organize() {
+    const f = zynk.editor.getActiveFile();
+    if (!f) return;
+    const lines = f.content.split(/\\r?\\n/);
+    const imports = [];
+    const rest = [];
+    let collecting = true;
+    for (const line of lines) {
+      if (collecting && (/^\\s*import\\s+/.test(line) || line.trim() === '')) {
+        if (line.trim()) imports.push(line.trim());
+      } else {
+        collecting = false;
+        rest.push(line);
+      }
+    }
+    if (!imports.length) return zynk.ui.showToast('info', 'No hay imports al inicio del archivo');
+    const unique = Array.from(new Set(imports));
+    const ext = unique.filter((l) => !/from\\s+['"]\\./.test(l)).sort();
+    const rel = unique.filter((l) => /from\\s+['"]\\./.test(l)).sort();
+    const sorted = [...ext, ...rel];
+    zynk.editor.setContent(sorted.join('\\n') + '\\n\\n' + rest.join('\\n'));
+    zynk.ui.showToast('success', sorted.length + ' imports organizados');
+  }
+  zynk.commands.register({ id: 'organize', title: 'TS/JS: Organizar imports alfabéticamente', run: organize });
+  zynk.menus.registerEditorAction({ commandId: 'organize', title: 'Organizar imports' });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.http-rest-client',
+      name: 'Mini HTTP REST Client',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Ejecuta peticiones GET/POST sobre la URL o JSON seleccionado y muestra la respuesta HTTP.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.http-rest-client',
+        name: 'Mini HTTP REST Client',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Cliente HTTP rápido desde el editor.',
+        category: 'commands',
+        permissions: ['editor:read', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.http-rest-client',
+          name: 'Mini HTTP REST Client',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Cliente HTTP rápido desde el editor.',
+          category: 'commands',
+          permissions: ['editor:read', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  async function runHttp() {
+    const sel = (zynk.editor.getSelection() || '').trim();
+    const f = zynk.editor.getActiveFile();
+    const raw = sel || (f ? f.content : '');
+    const urlMatch = raw.match(/https?:\\/\\/[^\\s'"\`)]+/);
+    if (!urlMatch) return zynk.ui.showToast('info', 'Selecciona o escribe una URL https://... en el archivo');
+    const url = urlMatch[0];
+    const t0 = Date.now();
+    try {
+      const res = await fetch(url);
+      const ms = Date.now() - t0;
+      const text = await res.text();
+      let body = text;
+      try { body = JSON.stringify(JSON.parse(text), null, 2); } catch {}
+      zynk.ui.showOutput('HTTP ' + res.status + ' · ' + ms + 'ms · ' + url, body.slice(0, 6000));
+    } catch (err) {
+      zynk.ui.showToast('error', 'Error HTTP: ' + (err && err.message ? err.message : String(err)));
+    }
+  }
+  zynk.commands.register({ id: 'run-http', title: 'HTTP: Probar URL seleccionada (GET)', run: runHttp });
+  zynk.menus.registerEditorAction({ commandId: 'run-http', title: 'Probar petición GET en URL' });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.code-metrics-pro',
+      name: 'Code Metrics & Complexity',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Mide líneas de código efectivas, comentarios, funciones/clases e imports del archivo actual.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.code-metrics-pro',
+        name: 'Code Metrics & Complexity',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Informe de métricas del código activo.',
+        category: 'commands',
+        permissions: ['editor:read', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.code-metrics-pro',
+          name: 'Code Metrics & Complexity',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Informe de métricas del código activo.',
+          category: 'commands',
+          permissions: ['editor:read', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'metrics',
+    title: 'Métricas: Analizar complejidad del archivo',
+    run: () => {
+      const f = zynk.editor.getActiveFile();
+      if (!f) return zynk.ui.showToast('info', 'Abre un archivo primero');
+      const lines = f.content.split(/\\r?\\n/);
+      const blank = lines.filter((l) => !l.trim()).length;
+      const comments = lines.filter((l) => /^\\s*(\\/\\/|\\/\\*|\\*|#|<!--)/.test(l)).length;
+      const code = lines.length - blank - comments;
+      const imports = lines.filter((l) => /^\\s*(import|use|require)/.test(l)).length;
+      const fns = (f.content.match(/\\b(function|fn|def|class|interface)\\b|=>/g) || []).length;
+      const report = [
+        'Archivo: ' + f.name,
+        'Líneas totales: ' + lines.length,
+        'Código efectivo: ' + code,
+        'Comentarios: ' + comments,
+        'En blanco: ' + blank,
+        'Imports: ' + imports,
+        'Funciones/bloques (~): ' + fns,
+        'Peso: ' + (f.content.length / 1024).toFixed(2) + ' KB'
+      ].join('\\n');
+      zynk.ui.showOutput('Métricas · ' + f.name, report);
+    }
+  });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.config-starters',
+      name: 'Config Starters (.gitignore / Docker)',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Inserta plantillas listas de .gitignore multi-stack y Dockerfile Node/Vite optimizado.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.config-starters',
+        name: 'Config Starters (.gitignore / Docker)',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Generador de archivos base para producción.',
+        category: 'commands',
+        permissions: ['editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.config-starters',
+          name: 'Config Starters (.gitignore / Docker)',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Generador de archivos base para producción.',
+          category: 'commands',
+          permissions: ['editor:write', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'gitignore',
+    title: 'Plantilla: Insertar .gitignore completo',
+    run: () => {
+      zynk.editor.insertAtCursor('node_modules/\\ndist/\\nbuild/\\ntarget/\\n.env\\n.env.*\\n!.env.example\\n*.log\\n.DS_Store\\n');
+      zynk.ui.showToast('success', 'Plantilla .gitignore insertada');
+    }
+  });
+  zynk.commands.register({
+    id: 'dockerfile',
+    title: 'Plantilla: Insertar Dockerfile Node 22',
+    run: () => {
+      zynk.editor.insertAtCursor('FROM node:22-alpine\\nWORKDIR /app\\nCOPY package*.json ./\\nRUN npm ci --omit=dev\\nCOPY . .\\nEXPOSE 3000\\nCMD ["npm", "start"]\\n');
+      zynk.ui.showToast('success', 'Dockerfile Node insertado');
+    }
+  });
+}`,
       },
     },
   ];

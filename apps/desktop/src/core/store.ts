@@ -55,6 +55,7 @@ import {
   insertAtActiveMonacoCursor,
   replaceActiveMonacoSelection,
 } from '../components/ZynkMonacoEditor';
+import { sanitizeAiConfig } from './aiEngine';
 import { activateZynkExtensions, type ExtensionRegisteredCommand } from './extensionHost';
 import { VIRTUAL_DEMO_ROOT } from './virtualWorkspace';
 import { importVsixPackage } from './vsixImporter';
@@ -176,6 +177,8 @@ const DEFAULT_AI_CONFIG: AiTutorConfig = {
   model: 'qwen2.5-coder:7b',
   apiKey: '',
 };
+
+let reloadExtensionsQueue: Promise<void> = Promise.resolve();
 
 export const DEFAULT_IDE_SETTINGS: IdeSettings = {
   autoSave: 'afterDelay',
@@ -335,6 +338,9 @@ interface ZynkStore {
   extensionEditorActions: ExtensionEditorAction[];
   extensionLogs: ExtensionLogEntry[];
   marketplaceExtensions: MarketplaceExtensionRecord[];
+  marketplaceQuery: string;
+  marketplaceCategory: string;
+  busyExtensionSlugs: string[];
   lspServers: LspServerProbe[];
   mcpServers: McpServerSummary[];
   loadedSnippetsCount: number;
@@ -655,6 +661,9 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   extensionEditorActions: [],
   extensionLogs: [],
   marketplaceExtensions: [],
+  marketplaceQuery: '',
+  marketplaceCategory: 'all',
+  busyExtensionSlugs: [],
   lspServers: [],
   mcpServers: [],
   loadedSnippetsCount: 0,
@@ -715,7 +724,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         let aiCfg = DEFAULT_AI_CONFIG;
         if (snap.settings.ai_config) {
           try {
-            aiCfg = { ...DEFAULT_AI_CONFIG, ...JSON.parse(snap.settings.ai_config) };
+            aiCfg = sanitizeAiConfig({ ...DEFAULT_AI_CONFIG, ...JSON.parse(snap.settings.ai_config) });
           } catch {
             // ignore
           }
@@ -810,7 +819,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         const savedWebAi = loadWebSetting('ai_config');
         if (savedWebAi) {
           try {
-            webAi = { ...DEFAULT_AI_CONFIG, ...JSON.parse(savedWebAi) };
+            webAi = sanitizeAiConfig({ ...DEFAULT_AI_CONFIG, ...JSON.parse(savedWebAi) });
           } catch {
             // ignore
           }
@@ -1163,8 +1172,9 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   setWorkspaceCollabRoomId: (roomId) => set({ workspaceCollabRoomId: roomId }),
 
   saveAiConfig: async (cfg) => {
-    set({ aiConfig: cfg });
-    await dbSaveSetting('ai_config', JSON.stringify(cfg));
+    const clean = sanitizeAiConfig(cfg);
+    set({ aiConfig: clean });
+    await dbSaveSetting('ai_config', JSON.stringify(clean));
     get().pushToast('success', 'Configuración de IA guardada');
   },
 
@@ -2402,62 +2412,66 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     })),
 
   reloadExtensions: async (workspaceSnippetsOverride?: CodeSnippetFile[]) => {
-    const s = get();
-    try {
-      const [installed, globalSkills] = await Promise.all([
-        extListInstalled(s.workspaceRoot).catch(() => []),
-        extScanGlobalAntigravity().catch(() => []),
-      ]);
+    const task = reloadExtensionsQueue.then(async () => {
+      const s = get();
+      try {
+        const [installed, globalSkills] = await Promise.all([
+          extListInstalled(s.workspaceRoot).catch(() => []),
+          extScanGlobalAntigravity().catch(() => []),
+        ]);
 
-      const hostResult = activateZynkExtensions(installed, s.disabledExtensionIds, {
-        getActiveFile: () => {
-          const st = get();
-          if (!st.workspaceActiveFile) return null;
-          return {
-            path: st.workspaceActiveFile,
-            name: st.workspaceActiveFile.split(/[/\\]/).pop() ?? st.workspaceActiveFile,
-            content: st.workspaceFileContents[st.workspaceActiveFile] ?? '',
-          };
-        },
-        getSelection: () => getActiveMonacoSelection(),
-        replaceSelection: (text) => {
-          replaceActiveMonacoSelection(text);
-        },
-        insertAtCursor: (text) => {
-          insertAtActiveMonacoCursor(text);
-        },
-        setActiveContent: (content) => get().updateWorkspaceFileContent(content),
-        listFiles: () => Object.keys(get().workspaceFileContents),
-        showToast: (tone, msg) => get().pushToast(tone, msg),
-        showOutput: (title, content) => set({ extensionOutputModal: { title, content } }),
-        runTask: (cmd) => void get().execTerminalCommand(cmd),
-      });
+        const hostResult = activateZynkExtensions(installed, s.disabledExtensionIds, {
+          getActiveFile: () => {
+            const st = get();
+            if (!st.workspaceActiveFile) return null;
+            return {
+              path: st.workspaceActiveFile,
+              name: st.workspaceActiveFile.split(/[/\\]/).pop() ?? st.workspaceActiveFile,
+              content: st.workspaceFileContents[st.workspaceActiveFile] ?? '',
+            };
+          },
+          getSelection: () => getActiveMonacoSelection(),
+          replaceSelection: (text) => {
+            replaceActiveMonacoSelection(text);
+          },
+          insertAtCursor: (text) => {
+            insertAtActiveMonacoCursor(text);
+          },
+          setActiveContent: (content) => get().updateWorkspaceFileContent(content),
+          listFiles: () => Object.keys(get().workspaceFileContents),
+          showToast: (tone, msg) => get().pushToast(tone, msg),
+          showOutput: (title, content) => set({ extensionOutputModal: { title, content } }),
+          runTask: (cmd) => void get().execTerminalCommand(cmd),
+        });
 
-      const wsSnippets =
-        workspaceSnippetsOverride ??
-        (s.workspaceRoot ? await loadWorkspaceSnippets(s.workspaceRoot).catch(() => []) : []);
-      const snippetReg = registerWorkspaceSnippets([...wsSnippets, ...hostResult.contributedSnippets]);
+        const wsSnippets =
+          workspaceSnippetsOverride ??
+          (s.workspaceRoot ? await loadWorkspaceSnippets(s.workspaceRoot).catch(() => []) : []);
+        const snippetReg = registerWorkspaceSnippets([...wsSnippets, ...hostResult.contributedSnippets]);
 
-      const mergedThemes = [
-        ...BUILTIN_THEMES,
-        ...hostResult.contributedThemes,
-        ...s.themes.filter((t) => t.id.startsWith('custom-')),
-      ];
+        const mergedThemes = [
+          ...BUILTIN_THEMES,
+          ...hostResult.contributedThemes,
+          ...s.themes.filter((t) => t.id.startsWith('custom-')),
+        ];
 
-      set({
-        installedExtensions: installed,
-        globalAntigravitySkills: globalSkills,
-        extensionCommands: hostResult.commands,
-        extensionStatusBadges: hostResult.statusBadges,
-        extensionEditorActions: hostResult.editorActions,
-        extensionLogs: hostResult.logs,
-        loadedSnippetsCount: snippetReg.count,
-        loadedSnippetsList: snippetReg.snippets,
-        themes: mergedThemes,
-      });
-    } catch (err) {
-      get().pushToast('error', String(err));
-    }
+        set({
+          installedExtensions: installed,
+          globalAntigravitySkills: globalSkills,
+          extensionCommands: hostResult.commands,
+          extensionStatusBadges: hostResult.statusBadges,
+          extensionEditorActions: hostResult.editorActions,
+          extensionLogs: hostResult.logs,
+          loadedSnippetsCount: snippetReg.count,
+          loadedSnippetsList: snippetReg.snippets,
+          themes: mergedThemes,
+        });
+      } catch (err) {
+        get().pushToast('error', String(err));
+      }
+    });
+    reloadExtensionsQueue = task.catch(() => {});
+    return task;
   },
 
   installVsixFile: async (file) => {
@@ -2648,9 +2662,12 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }));
   },
 
-  refreshMarketplace: async (query = '', category = 'all') => {
+  refreshMarketplace: async (query?: string, category?: string) => {
+    const q = query ?? get().marketplaceQuery;
+    const cat = category ?? get().marketplaceCategory;
+    set({ marketplaceQuery: q, marketplaceCategory: cat });
     try {
-      const res = await fetchMarketplaceExtensions(get().serverUrl, query, category);
+      const res = await fetchMarketplaceExtensions(get().serverUrl, q, cat);
       set({ marketplaceExtensions: res.extensions });
     } catch {
       // ignore if offline
@@ -2658,24 +2675,45 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   },
 
   installMarketplaceExt: async (slug) => {
+    if (get().busyExtensionSlugs.includes(slug)) return;
+    set((s) => ({ busyExtensionSlugs: [...s.busyExtensionSlugs, slug] }));
     try {
       const res = await downloadMarketplaceExtension(get().serverUrl, slug);
-      await extInstallPackage(res.extension.slug, res.extension.files_json ?? {});
+      const rawFiles = res.extension.files_json;
+      const files: Record<string, string> =
+        typeof rawFiles === 'string'
+          ? (JSON.parse(rawFiles) as Record<string, string>)
+          : { ...(rawFiles ?? {}) };
+      if (!files['zynk-extension.json']) {
+        files['zynk-extension.json'] = JSON.stringify(res.extension.manifest_json ?? {}, null, 2);
+      }
+      await extInstallPackage(res.extension.slug, files);
       await get().reloadExtensions();
       void get().refreshMarketplace();
       get().pushToast('success', `Extensión instalada: ${res.extension.name}`);
     } catch (err) {
-      get().pushToast('error', String(err));
+      get().pushToast('error', `Error instalando ${slug}: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      set((s) => ({
+        busyExtensionSlugs: s.busyExtensionSlugs.filter((item) => item !== slug),
+      }));
     }
   },
 
   uninstallInstalledExt: async (slug) => {
+    if (get().busyExtensionSlugs.includes(slug)) return;
+    set((s) => ({ busyExtensionSlugs: [...s.busyExtensionSlugs, slug] }));
     try {
       await extUninstallPackage(slug);
       await get().reloadExtensions();
+      void get().refreshMarketplace();
       get().pushToast('info', `Extensión desinstalada: ${slug}`);
     } catch (err) {
-      get().pushToast('error', String(err));
+      get().pushToast('error', `Error desinstalando ${slug}: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      set((s) => ({
+        busyExtensionSlugs: s.busyExtensionSlugs.filter((item) => item !== slug),
+      }));
     }
   },
 

@@ -1,17 +1,21 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import {
   ArrowDownCircle,
+  Blocks,
   BookOpen,
   ChevronDown,
   Code2,
   Copy,
+  ExternalLink,
   EyeOff,
   FlaskConical,
   FolderOpen,
   GitFork,
   LogOut,
   Minus,
+  Palette,
   Play,
+  Power,
   Save,
   Search,
   Sparkles,
@@ -40,12 +44,20 @@ export function TitleBar() {
     sshCurrentFolder,
     updateAvailable,
     updateDownloading,
+    installedExtensions,
+    disabledExtensionIds,
+    extensionCommands,
+    themes,
+    themeId,
+    loadedSnippetsCount,
     setView,
     setCommandPaletteOpen,
     setGitCloneOpen,
     openLocalFolder,
     closeWorkspace,
     toggleEditorRightPanel,
+    toggleExtensionEnabled,
+    setThemeById,
     installAppUpdate,
     runCurrentMissionCode,
     runCurrentMissionTests,
@@ -57,6 +69,7 @@ export function TitleBar() {
 
   const [maximized, setMaximized] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [extMenuOpen, setExtMenuOpen] = useState(false);
   const windowHandleRef = useState<{
     win: Awaited<ReturnType<typeof import('@tauri-apps/api/window')['getCurrentWindow']>> | null;
   }>(() => ({ win: null }))[0];
@@ -81,11 +94,14 @@ export function TitleBar() {
   }, [windowHandleRef]);
 
   useEffect(() => {
-    if (!projectMenuOpen) return;
-    const onClose = () => setProjectMenuOpen(false);
+    if (!projectMenuOpen && !extMenuOpen) return;
+    const onClose = () => {
+      setProjectMenuOpen(false);
+      setExtMenuOpen(false);
+    };
     window.addEventListener('click', onClose);
     return () => window.removeEventListener('click', onClose);
-  }, [projectMenuOpen]);
+  }, [projectMenuOpen, extMenuOpen]);
 
   const handleMinimize = async () => {
     if (!isTauriEnvironment()) return;
@@ -389,6 +405,184 @@ export function TitleBar() {
                 <span className="hidden md:inline">{t.cloneBtn}</span>
               </button>
             )}
+
+            <div className="relative" onClick={(e) => e.stopPropagation()} data-no-drag="true">
+              <button
+                onClick={() => {
+                  setProjectMenuOpen(false);
+                  setExtMenuOpen((v) => !v);
+                }}
+                className={`flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-[11px] transition hover:bg-white/[0.06] ${
+                  extMenuOpen
+                    ? 'bg-indigo-500/20 text-indigo-200'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+                title="Ver y ejecutar extensiones instaladas"
+              >
+                <Blocks className="h-3 w-3 shrink-0 text-indigo-300" />
+                <span className="hidden sm:inline">Ext</span>
+                <span className="rounded bg-white/[0.08] px-1 font-mono text-[9.5px] text-[var(--text-muted)]">
+                  {installedExtensions.filter((e) => !disabledExtensionIds.includes(e.manifest.id)).length}
+                </span>
+              </button>
+
+              {extMenuOpen && (
+                <div
+                  className="absolute right-0 top-8 z-50 w-80 overflow-hidden rounded-lg border shadow-2xl"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  <div
+                    className="flex items-center justify-between border-b px-3 py-2 text-[11px]"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      Extensiones ({installedExtensions.length})
+                    </span>
+                    <button
+                      onClick={() => {
+                        setExtMenuOpen(false);
+                        setView('extensions');
+                      }}
+                      className="flex items-center gap-1 text-[10.5px] text-indigo-400 hover:underline"
+                    >
+                      Marketplace
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+
+                  <div className="max-h-80 space-y-1.5 overflow-y-auto p-2 text-xs">
+                    {installedExtensions.length === 0 ? (
+                      <div className="space-y-2 p-3 text-center text-[11px] text-[var(--text-muted)]">
+                        <p>No tienes extensiones instaladas todavía.</p>
+                        <button
+                          onClick={() => {
+                            setExtMenuOpen(false);
+                            setView('extensions');
+                          }}
+                          className="rounded bg-indigo-600 px-3 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
+                        >
+                          Explorar Marketplace
+                        </button>
+                      </div>
+                    ) : (
+                      installedExtensions.map((ext) => {
+                        const enabled = !disabledExtensionIds.includes(ext.manifest.id);
+                        const cmds = extensionCommands.filter(
+                          (c) => c.extensionId === ext.manifest.id
+                        );
+                        const extThemes = themes.filter((th) =>
+                          th.id.startsWith(`ext-${ext.manifest.id}-`)
+                        );
+                        const hasSnippets = (ext.manifest.contributes?.snippets?.length ?? 0) > 0;
+                        const hasSkills = (ext.manifest.contributes?.skills?.length ?? 0) > 0;
+
+                        return (
+                          <div
+                            key={ext.manifest.id}
+                            className="space-y-1.5 rounded-md border p-2.5"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--border-hairline)',
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
+                                  {ext.manifest.name}
+                                </div>
+                                <div className="truncate font-mono text-[9.5px] text-[var(--text-muted)]">
+                                  v{ext.manifest.version} · {ext.manifest.category || 'commands'}
+                                </div>
+                              </div>
+                              <button
+                                onClick={() => void toggleExtensionEnabled(ext.manifest.id)}
+                                className={`flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium ${
+                                  enabled
+                                    ? 'bg-emerald-500/15 text-emerald-400'
+                                    : 'border border-[var(--border-hairline)] text-[var(--text-muted)]'
+                                }`}
+                                title={enabled ? 'Pausar extensión' : 'Activar extensión'}
+                              >
+                                <Power className="h-2.5 w-2.5" />
+                                {enabled ? 'Activa' : 'Pausada'}
+                              </button>
+                            </div>
+
+                            {enabled && cmds.length > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {cmds.map((cmd) => (
+                                  <button
+                                    key={cmd.id}
+                                    onClick={() => {
+                                      setExtMenuOpen(false);
+                                      void cmd.run();
+                                    }}
+                                    className="flex items-center gap-1 rounded border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] text-indigo-200 transition hover:bg-indigo-500/25"
+                                  >
+                                    <Play className="h-2.5 w-2.5 shrink-0 text-indigo-400" />
+                                    <span className="truncate max-w-[210px]">{cmd.title}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {enabled && extThemes.length > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {extThemes.map((th) => (
+                                  <button
+                                    key={th.id}
+                                    onClick={() => setThemeById(th.id)}
+                                    className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] ${
+                                      themeId === th.id
+                                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                                        : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                  >
+                                    <Palette className="h-2.5 w-2.5" />
+                                    {th.name}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {enabled && cmds.length === 0 && extThemes.length === 0 && (
+                              <div className="text-[10px] text-[var(--text-muted)]">
+                                {hasSnippets
+                                  ? 'Snippets activos al escribir en el editor'
+                                  : hasSkills
+                                    ? 'Skill IA disponible en el panel derecho'
+                                    : 'Activa en segundo plano'}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div
+                    className="flex items-center justify-between border-t px-3 py-1.5 font-mono text-[10px] text-[var(--text-muted)]"
+                    style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    <span>
+                      {extensionCommands.length} comandos · {loadedSnippetsCount} snippets
+                    </span>
+                    <button
+                      onClick={() => {
+                        setExtMenuOpen(false);
+                        setView('extensions');
+                      }}
+                      className="text-indigo-400 hover:underline"
+                    >
+                      Instalar más
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <button
               onClick={toggleEditorRightPanel}

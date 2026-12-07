@@ -1,8 +1,9 @@
 import { Component, useEffect, useState, type ErrorInfo, type MouseEvent, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { Copy, CornerDownLeft, X } from 'lucide-react';
 import { isTauriEnvironment } from './core/bridge';
 import { useT } from './core/i18n';
 import { useZynkStore } from './core/store';
+import { insertAtActiveMonacoCursor } from './components/ZynkMonacoEditor';
 
 class SafeBoundary extends Component<
   { children: ReactNode; label?: string },
@@ -84,6 +85,7 @@ export function App() {
     saveAllDirtyFiles,
     openLocalFolder,
     appendConsoleLog,
+    pushToast,
   } = useZynkStore();
   const t = useT();
 
@@ -349,16 +351,41 @@ export function App() {
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-3 flex items-center justify-between">
-              <span className="text-xs font-semibold text-[var(--text-primary)]">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
                 {extensionOutputModal.title}
               </span>
-              <button
-                onClick={() => setExtensionOutputModal(null)}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    void navigator.clipboard.writeText(extensionOutputModal.content);
+                    pushToast('success', 'Salida copiada al portapapeles');
+                  }}
+                  className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2 py-1 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <Copy className="h-3 w-3" />
+                  Copiar
+                </button>
+                {view === 'editor' && workspaceActiveFile && (
+                  <button
+                    onClick={() => {
+                      insertAtActiveMonacoCursor(extensionOutputModal.content);
+                      setExtensionOutputModal(null);
+                      pushToast('success', 'Insertado en el archivo activo');
+                    }}
+                    className="flex items-center gap-1 rounded bg-indigo-600 px-2 py-1 text-[10.5px] font-medium text-white hover:bg-indigo-500"
+                  >
+                    <CornerDownLeft className="h-3 w-3" />
+                    Insertar
+                  </button>
+                )}
+                <button
+                  onClick={() => setExtensionOutputModal(null)}
+                  className="ml-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
             <pre
               className="selectable-text max-h-72 overflow-auto rounded border p-3 font-mono text-xs text-[var(--text-primary)]"
