@@ -91,32 +91,154 @@ async function seedOfficialExtensions(): Promise<void> {
 
   const official = [
     {
-      slug: 'zynk.todo-scanner',
-      name: 'TODO & FIXME Scanner',
+      slug: 'zynk.json-code-formatter',
+      name: 'JSON & Whitespace Formatter',
       author: 'zynk-team',
-      version: '1.0.0',
-      description: 'Escanea comentarios TODO/FIXME en el proyecto desde Ctrl+K y muestra el resumen.',
+      version: '2.0.0',
+      description: 'Formatea JSON seleccionado o archivos completos y limpia espacios sobrantes desde Ctrl+K.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.json-code-formatter',
+        name: 'JSON & Whitespace Formatter',
+        version: '2.0.0',
+        author: 'zynk-team',
+        description: 'Formatea JSON y limpia trailing whitespace al instante.',
+        category: 'commands',
+        permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify(
+          {
+            id: 'zynk.json-code-formatter',
+            name: 'JSON & Whitespace Formatter',
+            version: '2.0.0',
+            author: 'zynk-team',
+            description: 'Formatea JSON seleccionado o el archivo activo y limpia espacios sobrantes.',
+            category: 'commands',
+            permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+            main: './index.js',
+          },
+          null,
+          2
+        ),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'zynk.format.clean',
+    title: 'Formatter: Formatear JSON / Limpiar espacios',
+    run: () => {
+      const file = zynk.editor.getActiveFile();
+      if (!file) {
+        zynk.ui.showToast('info', 'Abre un archivo primero');
+        return;
+      }
+      if (file.name.endsWith('.json')) {
+        try {
+          const pretty = JSON.stringify(JSON.parse(file.content), null, 2) + '\\n';
+          zynk.editor.setContent(pretty);
+          zynk.ui.showToast('success', 'JSON formateado correctamente');
+          return;
+        } catch {
+          zynk.ui.showToast('error', 'El archivo JSON contiene errores de sintaxis');
+          return;
+        }
+      }
+      const cleaned = file.content
+        .split(/\\r?\\n/)
+        .map((line) => line.replace(/[ \\t]+$/g, ''))
+        .join('\\n');
+      zynk.editor.setContent(cleaned);
+      zynk.ui.showToast('success', 'Espacios finales limpiados en ' + file.name);
+    }
+  });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.dev-utils-cursor',
+      name: 'Dev Utilities (UUID / ISO / Base64)',
+      author: 'zynk-team',
+      version: '2.0.0',
+      description: 'Genera UUID v4 o timestamp ISO en el cursor y convierte selección Base64/UTF-8.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.dev-utils-cursor',
+        name: 'Dev Utilities (UUID / ISO / Base64)',
+        version: '2.0.0',
+        author: 'zynk-team',
+        description: 'Utilidades rápidas en el cursor: UUID v4, ISO Date y Base64.',
+        category: 'commands',
+        permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify(
+          {
+            id: 'zynk.dev-utils-cursor',
+            name: 'Dev Utilities (UUID / ISO / Base64)',
+            version: '2.0.0',
+            author: 'zynk-team',
+            description: 'Utilidades rápidas en el cursor: UUID v4, ISO Date y Base64.',
+            category: 'commands',
+            permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+            main: './index.js',
+          },
+          null,
+          2
+        ),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'zynk.utils.uuid',
+    title: 'DevUtils: Insertar UUID v4 en cursor',
+    run: () => {
+      const id = (crypto && crypto.randomUUID) ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+      zynk.editor.insertAtCursor(id);
+      zynk.ui.showToast('success', 'UUID insertado');
+    }
+  });
+  zynk.commands.register({
+    id: 'zynk.utils.base64',
+    title: 'DevUtils: Codificar texto seleccionado a Base64',
+    run: () => {
+      const sel = zynk.editor.getSelection();
+      if (!sel) {
+        zynk.ui.showToast('info', 'Selecciona texto en el editor primero');
+        return;
+      }
+      zynk.editor.replaceSelection(btoa(unescape(encodeURIComponent(sel))));
+      zynk.ui.showToast('success', 'Texto convertido a Base64');
+    }
+  });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.todo-scanner',
+      name: 'TODO & Project Analyzer',
+      author: 'zynk-team',
+      version: '2.0.0',
+      description: 'Genera un informe detallado con líneas, funciones y TODO/FIXME de tu archivo abierto.',
       category: 'commands',
       manifest: {
         id: 'zynk.todo-scanner',
-        name: 'TODO & FIXME Scanner',
-        version: '1.0.0',
+        name: 'TODO & Project Analyzer',
+        version: '2.0.0',
         author: 'zynk-team',
-        description: 'Escanea comentarios TODO/FIXME en el proyecto desde Ctrl+K.',
+        description: 'Informe visual de métricas y TODO/FIXME en tu archivo.',
         category: 'commands',
-        permissions: ['workspace:read', 'commands:register', 'toast'],
+        permissions: ['editor:read', 'workspace:read', 'commands:register', 'toast'],
         main: './index.js',
       },
       files: {
         'zynk-extension.json': JSON.stringify(
           {
             id: 'zynk.todo-scanner',
-            name: 'TODO & FIXME Scanner',
-            version: '1.0.0',
+            name: 'TODO & Project Analyzer',
+            version: '2.0.0',
             author: 'zynk-team',
-            description: 'Escanea comentarios TODO/FIXME en el proyecto desde Ctrl+K.',
+            description: 'Informe visual de métricas y TODO/FIXME en tu archivo.',
             category: 'commands',
-            permissions: ['workspace:read', 'commands:register', 'toast'],
+            permissions: ['editor:read', 'workspace:read', 'commands:register', 'toast'],
             main: './index.js',
           },
           null,
@@ -125,16 +247,26 @@ async function seedOfficialExtensions(): Promise<void> {
         'index.js': `export function activate(zynk) {
   zynk.commands.register({
     id: 'zynk.todo-scanner.scan',
-    title: 'Ext: Contar líneas y TODOs del archivo activo',
+    title: 'Analyzer: Informe completo del archivo actual',
     run: () => {
       const file = zynk.editor.getActiveFile();
       if (!file) {
-        zynk.ui.showToast('info', 'Abre un archivo para escanear TODOs');
+        zynk.ui.showToast('info', 'Abre un archivo para analizarlo');
         return;
       }
       const lines = file.content.split(/\\r?\\n/);
-      const todos = lines.filter((l) => /TODO|FIXME/i.test(l)).length;
-      zynk.ui.showToast('info', file.name + ': ' + lines.length + ' líneas · ' + todos + ' TODO/FIXME');
+      const todos = lines
+        .map((l, i) => ({ line: i + 1, text: l.trim() }))
+        .filter((item) => /TODO|FIXME/i.test(item.text));
+      const report = [
+        'Archivo: ' + file.name,
+        'Total de líneas: ' + lines.length,
+        'Caracteres: ' + file.content.length,
+        'TODO/FIXME encontrados: ' + todos.length,
+        '',
+        ...todos.map((t) => 'L' + t.line + ': ' + t.text),
+      ].join('\\n');
+      zynk.ui.showOutput('Analyzer · ' + file.name, report);
     }
   });
 }`,
@@ -142,17 +274,17 @@ async function seedOfficialExtensions(): Promise<void> {
     },
     {
       slug: 'zynk.ts-pro-snippets',
-      name: 'TypeScript & Async Snippets',
+      name: 'TypeScript, React & API Snippets Pro',
       author: 'zynk-team',
-      version: '1.0.0',
-      description: 'Snippets productivos de fetch, try/catch async, interfaces y Zod helpers para Monaco.',
+      version: '2.0.0',
+      description: 'Snippets de componentes React, fetch seguro, try/catch async y endpoints REST.',
       category: 'snippets',
       manifest: {
         id: 'zynk.ts-pro-snippets',
-        name: 'TypeScript & Async Snippets',
-        version: '1.0.0',
+        name: 'TypeScript, React & API Snippets Pro',
+        version: '2.0.0',
         author: 'zynk-team',
-        description: 'Snippets de fetch, async try/catch e interfaces.',
+        description: 'Snippets productivos de TS, React y APIs.',
         category: 'snippets',
         permissions: ['toast'],
         contributes: { snippets: ['./ts-pro.code-snippets'] },
@@ -161,10 +293,10 @@ async function seedOfficialExtensions(): Promise<void> {
         'zynk-extension.json': JSON.stringify(
           {
             id: 'zynk.ts-pro-snippets',
-            name: 'TypeScript & Async Snippets',
-            version: '1.0.0',
+            name: 'TypeScript, React & API Snippets Pro',
+            version: '2.0.0',
             author: 'zynk-team',
-            description: 'Snippets productivos de TypeScript para Monaco.',
+            description: 'Snippets productivos de TypeScript, React y APIs para Monaco.',
             category: 'snippets',
             permissions: ['toast'],
             contributes: { snippets: ['./ts-pro.code-snippets'] },
@@ -174,6 +306,12 @@ async function seedOfficialExtensions(): Promise<void> {
         ),
         'ts-pro.code-snippets': JSON.stringify(
           {
+            'React Component': {
+              scope: 'typescript,javascript',
+              prefix: 'zcomp',
+              body: ['export function ${1:MyComponent}() {', '  return <div>$2</div>;', '}'],
+              description: 'Componente funcional React limpio',
+            },
             'Async Safe Try Catch': {
               scope: 'typescript,javascript',
               prefix: 'ztry',
@@ -246,17 +384,17 @@ async function seedOfficialExtensions(): Promise<void> {
     },
     {
       slug: 'zynk.architect-skill',
-      name: 'Clean Architecture Skill',
+      name: 'Clean Architecture & Commits Skill',
       author: 'zynk-team',
-      version: '1.0.0',
-      description: 'Skill estilo Antigravity para que Zynk Agent aplique código limpio y sin duplicación.',
+      version: '2.0.0',
+      description: 'Skill estilo Antigravity para que Zynk Agent aplique código limpio y Conventional Commits.',
       category: 'skills',
       manifest: {
         id: 'zynk.architect-skill',
-        name: 'Clean Architecture Skill',
-        version: '1.0.0',
+        name: 'Clean Architecture & Commits Skill',
+        version: '2.0.0',
         author: 'zynk-team',
-        description: 'Reglas de ingeniería limpia para Zynk Agent.',
+        description: 'Reglas de ingeniería limpia y commits claros para Zynk Agent.',
         category: 'skills',
         permissions: ['toast'],
         contributes: { skills: ['./SKILL.md'] },
@@ -265,10 +403,10 @@ async function seedOfficialExtensions(): Promise<void> {
         'zynk-extension.json': JSON.stringify(
           {
             id: 'zynk.architect-skill',
-            name: 'Clean Architecture Skill',
-            version: '1.0.0',
+            name: 'Clean Architecture & Commits Skill',
+            version: '2.0.0',
             author: 'zynk-team',
-            description: 'Reglas de ingeniería limpia para Zynk Agent.',
+            description: 'Reglas de ingeniería limpia y commits claros para Zynk Agent.',
             category: 'skills',
             permissions: ['toast'],
             contributes: { skills: ['./SKILL.md'] },
@@ -276,7 +414,7 @@ async function seedOfficialExtensions(): Promise<void> {
           null,
           2
         ),
-        'SKILL.md': `---\nname: clean-architecture\ndescription: Guía de arquitectura limpia en ZynkIDE\n---\n# Clean Architecture Skill\n\n- Funciones cortas con retornos tempranos.\n- Sin lógica duplicada: extrae helpers reutilizables.\n- Valida entradas en los límites antes de operar.\n`,
+        'SKILL.md': `---\nname: clean-architecture\ndescription: Guía de arquitectura limpia en ZynkIDE\n---\n# Clean Architecture & Commits Skill\n\n- Funciones cortas con retornos tempranos.\n- Sin lógica duplicada: extrae helpers reutilizables.\n- Valida entradas en los límites antes de operar.\n- Propón mensajes de commit claros tipo feat:/fix:/refactor:.\n`,
       },
     },
   ];
@@ -285,7 +423,15 @@ async function seedOfficialExtensions(): Promise<void> {
     await pool.query(
       `INSERT INTO marketplace_extensions (slug, name, author_id, author_username, version, description, category, manifest_json, files_json)
        VALUES ($1, $2, NULL, $3, $4, $5, $6, $7::jsonb, $8::jsonb)
-       ON CONFLICT (slug) DO NOTHING`,
+       ON CONFLICT (slug) DO UPDATE SET
+         name = excluded.name,
+         version = excluded.version,
+         description = excluded.description,
+         category = excluded.category,
+         manifest_json = excluded.manifest_json,
+         files_json = excluded.files_json,
+         updated_at = NOW()
+       WHERE marketplace_extensions.author_id IS NULL`,
       [
         item.slug,
         item.name,

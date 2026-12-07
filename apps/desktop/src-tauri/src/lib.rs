@@ -35,6 +35,8 @@ fn get_app_info() -> AppInfo {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let conn = db::init_database(app.handle())?;
             app.manage(db::DbState(Mutex::new(conn)));
@@ -69,6 +71,7 @@ pub fn run() {
             workspace::read_workspace_file,
             workspace::write_workspace_file,
             workspace::create_workspace_entry,
+            workspace::rename_workspace_entry,
             workspace::delete_workspace_entry,
             workspace::create_project_from_template,
             workspace::git_workspace_status,
@@ -95,6 +98,10 @@ pub fn run() {
             github_git::git_list_branches,
             github_git::git_checkout_branch,
             github_git::git_stage_file,
+            github_git::git_get_identity,
+            github_git::git_set_identity,
+            github_git::github_verify_pat,
+            github_git::github_list_user_repos,
             extensions::ext_list_installed,
             extensions::ext_install_package,
             extensions::ext_uninstall_package,

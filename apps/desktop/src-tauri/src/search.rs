@@ -252,20 +252,34 @@ pub fn load_workspace_snippets(root_path: String) -> Result<Vec<CodeSnippetFile>
     Ok(results)
 }
 
+fn clean_unc(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy().to_string();
+    PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+}
+
 #[tauri::command]
 pub fn git_file_diff(root_path: String, rel_path: String) -> Result<(String, String), String> {
-    let root = Path::new(&root_path)
-        .canonicalize()
-        .map_err(|e| format!("Invalid root path: {}", e))?;
-    let target = root.join(&rel_path);
+    let root = clean_unc(
+        Path::new(&root_path)
+            .canonicalize()
+            .map_err(|e| format!("Invalid root path: {}", e))?,
+    );
+    let clean_rel = rel_path.trim().replace('\\', "/");
+    let effective_rel = clean_rel
+        .split(" -> ")
+        .last()
+        .unwrap_or(&clean_rel)
+        .trim_matches('"')
+        .to_string();
+
+    let target = root.join(&effective_rel);
     if !target.starts_with(&root) {
         return Err("Path escapes workspace root".to_string());
     }
 
     let current = fs::read_to_string(&target).unwrap_or_default();
 
-    let normalized = rel_path.replace('\\', "/");
-    let head_spec = format!("HEAD:{}", normalized);
+    let head_spec = format!("HEAD:{}", effective_rel);
     let out = Command::new("git")
         .args(["-C", &root.to_string_lossy(), "show", &head_spec])
         .output();

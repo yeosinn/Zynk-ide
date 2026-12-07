@@ -16,9 +16,13 @@ export interface ExtensionRegisteredCommand {
 
 export interface ExtensionHostContext {
   getActiveFile: () => { path: string; name: string; content: string } | null;
+  getSelection: () => string;
+  replaceSelection: (text: string) => void;
+  insertAtCursor: (text: string) => void;
   setActiveContent: (content: string) => void;
   listFiles: () => string[];
   showToast: (tone: 'info' | 'success' | 'error', msg: string) => void;
+  showOutput: (title: string, text: string) => void;
   runTask: (cmd: string) => void;
 }
 
@@ -119,6 +123,24 @@ export function activateZynkExtensions(
               }
               return ctx.getActiveFile();
             },
+            getSelection: () => {
+              if (!hasPermission(ext, 'editor:read')) {
+                throw new Error(`La extensión ${ext.manifest.id} no tiene permiso editor:read`);
+              }
+              return ctx.getSelection();
+            },
+            replaceSelection: (text: string) => {
+              if (!hasPermission(ext, 'editor:write')) {
+                throw new Error(`La extensión ${ext.manifest.id} no tiene permiso editor:write`);
+              }
+              ctx.replaceSelection(text);
+            },
+            insertAtCursor: (text: string) => {
+              if (!hasPermission(ext, 'editor:write')) {
+                throw new Error(`La extensión ${ext.manifest.id} no tiene permiso editor:write`);
+              }
+              ctx.insertAtCursor(text);
+            },
             setContent: (newContent: string) => {
               if (!hasPermission(ext, 'editor:write')) {
                 throw new Error(`La extensión ${ext.manifest.id} no tiene permiso editor:write`);
@@ -138,6 +160,9 @@ export function activateZynkExtensions(
             showToast: (tone: 'info' | 'success' | 'error', msg: string) => {
               if (!hasPermission(ext, 'toast')) return;
               ctx.showToast(tone, msg);
+            },
+            showOutput: (title: string, text: string) => {
+              ctx.showOutput(title, text);
             },
           },
           terminal: {

@@ -1,6 +1,9 @@
 import type {
   CodeSnippetFile,
   GitBranchList,
+  GitIdentity,
+  GithubRepoSummary,
+  GithubUserProfile,
   GitSummary,
   GlobalSkillEntry,
   HttpClientResponse,
@@ -29,6 +32,7 @@ import {
   virtualGitSummary,
   virtualMcpServers,
   virtualReadFile,
+  virtualRenameEntry,
   virtualScanExtensions,
   virtualSearchFiles,
   virtualSnippets,
@@ -221,6 +225,17 @@ export async function deleteWorkspaceEntry(rootPath: string, targetPath: string)
   return tauriInvoke<void>('delete_workspace_entry', { rootPath, targetPath });
 }
 
+export async function renameWorkspaceEntry(
+  rootPath: string,
+  oldPath: string,
+  newRelPath: string
+): Promise<string> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    return virtualRenameEntry(rootPath, toRelPath(rootPath, oldPath), newRelPath);
+  }
+  return tauriInvoke<string>('rename_workspace_entry', { rootPath, oldPath, newRelPath });
+}
+
 export async function createProjectFromTemplate(
   parentDir: string,
   projectName: string,
@@ -295,7 +310,8 @@ export async function gitCloneRepo(
   urlOrSlug: string,
   destParent: string | null,
   branch?: string,
-  shallow = true
+  shallow = true,
+  patToken?: string | null
 ): Promise<string> {
   if (!isTauriEnvironment()) {
     return importPublicGithubRepoForWeb(urlOrSlug, branch);
@@ -309,21 +325,68 @@ export async function gitCloneRepo(
     destParent: targetParent,
     branch: branch || null,
     shallow,
+    patToken: patToken || null,
   });
 }
 
-export async function gitPullRepo(rootPath: string): Promise<string> {
+export async function gitPullRepo(rootPath: string, patToken?: string | null): Promise<string> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
     throw new Error('git pull requiere la app Desktop');
   }
-  return tauriInvoke<string>('git_pull_repo', { rootPath });
+  return tauriInvoke<string>('git_pull_repo', { rootPath, patToken: patToken || null });
 }
 
-export async function gitPushRepo(rootPath: string): Promise<string> {
+export async function gitPushRepo(rootPath: string, patToken?: string | null): Promise<string> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
     throw new Error('git push requiere la app Desktop');
   }
-  return tauriInvoke<string>('git_push_repo', { rootPath });
+  return tauriInvoke<string>('git_push_repo', { rootPath, patToken: patToken || null });
+}
+
+export async function gitGetIdentity(): Promise<GitIdentity> {
+  if (!isTauriEnvironment()) return { name: '', email: '' };
+  return tauriInvoke<GitIdentity>('git_get_identity');
+}
+
+export async function gitSetIdentity(name: string, email: string): Promise<void> {
+  if (!isTauriEnvironment()) return;
+  return tauriInvoke<void>('git_set_identity', { name, email });
+}
+
+export async function githubVerifyPat(patToken: string): Promise<GithubUserProfile> {
+  if (isTauriEnvironment()) {
+    return tauriInvoke<GithubUserProfile>('github_verify_pat', { patToken });
+  }
+  const res = await fetch('https://api.github.com/user', {
+    headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${patToken}` },
+  });
+  if (!res.ok) throw new Error('Token GitHub inválido');
+  const raw = (await res.json()) as { login: string; name?: string; avatar_url: string };
+  return { login: raw.login, name: raw.name, avatarUrl: raw.avatar_url };
+}
+
+export async function githubListUserRepos(patToken: string): Promise<GithubRepoSummary[]> {
+  if (isTauriEnvironment()) {
+    return tauriInvoke<GithubRepoSummary[]>('github_list_user_repos', { patToken });
+  }
+  const res = await fetch('https://api.github.com/user/repos?sort=updated&per_page=25', {
+    headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${patToken}` },
+  });
+  if (!res.ok) return [];
+  const raw = (await res.json()) as {
+    full_name: string;
+    clone_url: string;
+    private: boolean;
+    default_branch?: string;
+    updated_at?: string;
+  }[];
+  return raw.map((r) => ({
+    fullName: r.full_name,
+    cloneUrl: r.clone_url,
+    private: r.private,
+    defaultBranch: r.default_branch || 'main',
+    updatedAt: r.updated_at || '',
+  }));
 }
 
 export async function gitListBranches(rootPath: string): Promise<GitBranchList> {

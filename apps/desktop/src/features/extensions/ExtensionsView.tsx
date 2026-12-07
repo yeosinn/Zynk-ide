@@ -740,16 +740,20 @@ export function ExtensionsView() {
                 Cualquier usuario puede programar extensiones limpias sin depender de VS Code. Al crear una extensión se guarda en <code>~/.zynkide/extensions/</code> (o en el navegador en modo Web) y luego puedes publicarla al Marketplace en la pestaña <strong>Instaladas</strong>.
               </p>
               <pre
-                className="overflow-x-auto rounded border p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]"
+                className="selectable-text overflow-x-auto rounded border p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]"
                 style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
               >{`export function activate(zynk) {
   zynk.commands.register({
     id: 'mi-comando',
-    title: 'Formatear archivo',
+    title: 'Limpiar selección o insertar fecha',
     run: () => {
-      const f = zynk.editor.getActiveFile();
-      zynk.editor.setContent(f.content.trim() + '\\n');
-      zynk.ui.showToast('success', 'Listo!');
+      const sel = zynk.editor.getSelection();
+      if (sel) {
+        zynk.editor.replaceSelection(sel.trim());
+      } else {
+        zynk.editor.insertAtCursor(new Date().toISOString());
+      }
+      zynk.ui.showToast('success', 'Hecho!');
     }
   });
 }`}</pre>

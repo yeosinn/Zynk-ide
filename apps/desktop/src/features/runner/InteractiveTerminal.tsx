@@ -231,7 +231,11 @@ export function InteractiveTerminal({ restartToken }: { restartToken: number }) 
 
         try {
           fitSafely();
-          await ptySpawn(sessionId, workspaceRootRef.current, term.cols || 96, term.rows || 20);
+          const cleanRoot =
+            workspaceRootRef.current && !workspaceRootRef.current.startsWith('virtual://')
+              ? workspaceRootRef.current
+              : null;
+          await ptySpawn(sessionId, cleanRoot, term.cols || 96, term.rows || 20);
         } catch (err) {
           term.writeln(`\x1b[31mNo se pudo iniciar PTY nativo: ${String(err)}\x1b[0m`);
         }
@@ -261,7 +265,7 @@ export function InteractiveTerminal({ restartToken }: { restartToken: number }) 
       term.dispose();
       termRef.current = null;
     };
-  }, [restartToken]);
+  }, [restartToken, workspaceRoot]);
 
   return (
     <div

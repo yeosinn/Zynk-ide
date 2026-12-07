@@ -7,6 +7,46 @@ import { useZynkStore } from '../core/store';
 
 initMonacoEnvironment();
 
+let activeEditorHandle: monaco.editor.IStandaloneCodeEditor | null = null;
+
+export function getActiveMonacoSelection(): string {
+  const ed = activeEditorHandle;
+  if (!ed) return '';
+  const sel = ed.getSelection();
+  const model = ed.getModel();
+  if (!sel || !model) return '';
+  return model.getValueInRange(sel);
+}
+
+export function replaceActiveMonacoSelection(text: string): boolean {
+  const ed = activeEditorHandle;
+  if (!ed) return false;
+  const sel = ed.getSelection();
+  if (!sel) return false;
+  ed.executeEdits('zynk-ext', [{ range: sel, text, forceMoveMarkers: true }]);
+  return true;
+}
+
+export function insertAtActiveMonacoCursor(text: string): boolean {
+  const ed = activeEditorHandle;
+  if (!ed) return false;
+  const pos = ed.getPosition();
+  if (!pos) return false;
+  ed.executeEdits('zynk-ext', [
+    {
+      range: {
+        startLineNumber: pos.lineNumber,
+        startColumn: pos.column,
+        endLineNumber: pos.lineNumber,
+        endColumn: pos.column,
+      },
+      text,
+      forceMoveMarkers: true,
+    },
+  ]);
+  return true;
+}
+
 interface ZynkMonacoEditorProps {
   filename: string;
   workspaceRoot?: string | null;
@@ -33,6 +73,11 @@ export function ZynkMonacoEditor({
 
   const handleMount: OnMount = (editor, monacoInstance) => {
     editorRef.current = editor;
+    activeEditorHandle = editor;
+
+    editor.onDidFocusEditorText(() => {
+      activeEditorHandle = editor;
+    });
 
     editor.onDidChangeCursorPosition((e) => {
       setCursorPosition(e.position.lineNumber, e.position.column);
@@ -55,6 +100,7 @@ export function ZynkMonacoEditor({
 
     editor.onDidDispose(() => {
       markerDisposable.dispose();
+      if (activeEditorHandle === editor) activeEditorHandle = null;
     });
   };
 

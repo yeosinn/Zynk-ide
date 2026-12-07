@@ -260,6 +260,32 @@ export function virtualDeleteEntry(rootPath: string | null, relPath: string): vo
   setBucket(rootPath, map);
 }
 
+export function virtualRenameEntry(
+  rootPath: string | null,
+  oldPath: string,
+  newRelPath: string
+): string {
+  const map = getBucket(rootPath);
+  const from = oldPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const to = newRelPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!to) throw new Error('Nombre inválido');
+  if (from in map) {
+    map[to] = map[from];
+    delete map[from];
+  } else {
+    const oldPrefix = `${from}/`;
+    const newPrefix = `${to}/`;
+    for (const key of Object.keys(map)) {
+      if (key.startsWith(oldPrefix)) {
+        map[newPrefix + key.slice(oldPrefix.length)] = map[key];
+        delete map[key];
+      }
+    }
+  }
+  setBucket(rootPath, map);
+  return to;
+}
+
 export function virtualSearchFiles(
   rootPath: string | null,
   query: string,

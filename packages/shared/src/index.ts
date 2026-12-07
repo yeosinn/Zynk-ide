@@ -284,3 +284,30 @@ export interface HttpClientResponse {
   headersRaw: string;
   body: string;
 }
+
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
+
+export interface GithubUserProfile {
+  login: string;
+  name?: string | null;
+  avatarUrl: string;
+}
+
+export interface GithubRepoSummary {
+  fullName: string;
+  cloneUrl: string;
+  private: boolean;
+  defaultBranch: string;
+  updatedAt: string;
+}
+
+export interface AiImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+  previewUrl: string;
+}

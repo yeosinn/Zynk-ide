@@ -3,19 +3,26 @@ import {
   Award,
   Check,
   Circle,
+  Cloud,
   Code2,
   Copy,
   Flame,
+  FolderCode,
   LogOut,
   RefreshCw,
   Search,
-  Settings,
+  Share2,
   ShieldCheck,
   Terminal,
   Trash2,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
+import { GitHubIcon } from '../../components/GitHubIcon';
+import { checkServerHealth } from '../../core/apiClient';
+import { VIRTUAL_DEMO_ROOT } from '../../core/virtualWorkspace';
+import { createWorkspaceEntry, writeWorkspaceFile } from '../../core/bridge';
 import { useZynkStore } from '../../core/store';
 
 const LOCAL_ACHIEVEMENTS = [
@@ -29,6 +36,7 @@ export function SocialView() {
   const {
     serverUrl,
     currentUser,
+    githubUser,
     xp,
     currentStreak,
     completedMissionIds,
@@ -37,6 +45,7 @@ export function SocialView() {
     achievements,
     snippetFeed,
     previewSnippet,
+    workspaceRoot,
     loginSocial,
     registerSocial,
     logoutSocial,
@@ -46,7 +55,11 @@ export function SocialView() {
     removeFriendReq,
     openSnippetBySlug,
     closeSnippetPreview,
-    setSettingsOpen,
+    setWorkspaceCollabRoomId,
+    openLocalFolder,
+    openWorkspaceFile,
+    refreshWorkspaceTree,
+    setView,
     pushToast,
   } = useZynkStore();
 
@@ -57,6 +70,7 @@ export function SocialView() {
   const [friendQuery, setFriendQuery] = useState('');
   const [slugInput, setSlugInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<'idle' | 'ok' | 'err'>('idle');
 
   const handleAuth = async () => {
     setBusy(true);
@@ -83,51 +97,127 @@ export function SocialView() {
     }
   };
 
+  const handleStartLiveCollabWith = (friendName: string) => {
+    const room = `pair-${(currentUser?.username ?? 'dev').slice(0, 5)}-${Math.random()
+      .toString(36)
+      .slice(2, 6)
+      .toUpperCase()}`;
+    setWorkspaceCollabRoomId(room);
+    navigator.clipboard?.writeText(room).catch(() => {});
+    setView('editor');
+    pushToast(
+      'success',
+      `Sala Live Share ${room} copiada. Pásasela a @${friendName} en el IDE.`
+    );
+  };
+
+  const handleImportSnippetToIde = async () => {
+    if (!previewSnippet) return;
+    let targetRoot = workspaceRoot;
+    if (!targetRoot) {
+      await openLocalFolder(VIRTUAL_DEMO_ROOT);
+      targetRoot = VIRTUAL_DEMO_ROOT;
+    }
+    const firstFile = previewSnippet.files_json[0];
+    if (!firstFile || !targetRoot) return;
+    const safeName = `snippets/${previewSnippet.slug}-${firstFile.name.split(/[/\\]/).pop()}`;
+    try {
+      const created = await createWorkspaceEntry(targetRoot, safeName, false);
+      await writeWorkspaceFile(targetRoot, created, firstFile.content);
+      await refreshWorkspaceTree();
+      await openWorkspaceFile(created);
+      setView('editor');
+      pushToast('success', `Snippet importado en el IDE: ${safeName}`);
+    } catch (err) {
+      pushToast('error', String(err));
+    }
+  };
+
+  const checkCloud = async () => {
+    try {
+      await checkServerHealth(serverUrl);
+      setCloudStatus('ok');
+      pushToast('success', 'Zynk Cloud conectado');
+    } catch {
+      setCloudStatus('err');
+      pushToast('error', 'Sin conexión con Zynk Cloud');
+    }
+  };
+
   return (
     <div className="h-full overflow-y-auto px-8 py-8">
-      <div className="mx-auto max-w-4xl space-y-8">
-        {/* Account Header / Auth */}
+      <div className="mx-auto max-w-5xl space-y-8">
+        {/* Top Bar: Single Official Zynk Cloud Indicator */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-4 border-b pb-5"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          <div>
+            <h1 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
+              <Users className="h-4 w-4 text-sky-400" />
+              Comunidad ZynkIDE
+            </h1>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">
+              Conecta con otros desarrolladores, comparte snippets en el IDE, programa en vivo con Live Share Yjs y desbloquea logros.
+            </p>
+          </div>
+
+          <button
+            onClick={() => void checkCloud()}
+            className="flex items-center gap-2 rounded-full border px-3 py-1 font-mono text-[11px] text-[var(--text-secondary)] transition hover:border-indigo-500/40"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+            title="Servidor oficial único de ZynkIDE"
+          >
+            <Cloud
+              className={`h-3.5 w-3.5 ${
+                cloudStatus === 'err' ? 'text-red-400' : 'text-emerald-400'
+              }`}
+            />
+            <span>Zynk Cloud</span>
+          </button>
+        </div>
+
+        {/* Auth or Modern Dev Profile Card */}
         {!currentUser ? (
           <section
-            className="grid grid-cols-1 gap-6 border-b pb-8 md:grid-cols-2"
-            style={{ borderColor: 'var(--border-hairline)' }}
+            className="grid grid-cols-1 gap-6 rounded-xl border p-6 md:grid-cols-2"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
           >
-            <div className="space-y-2">
-              <h1 className="text-base font-semibold text-[var(--text-primary)]">
-                Conecta tu cuenta ZynkIDE
-              </h1>
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Tu perfil único en Zynk Cloud
+              </h2>
               <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                Tu progreso en local ({completedMissionIds.length} misiones · {xp} XP · racha {currentStreak}d) se sincronizará automáticamente con tu servidor Docker al iniciar sesión.
+                Inicia sesión para guardar tu perfil de programador ({xp} XP · racha {currentStreak}d), añadir amigos con tu código único, publicar extensiones en el Marketplace y activar salas Live Share.
               </p>
-              <div className="flex items-center gap-2 pt-2 text-[11px] text-[var(--text-muted)]">
-                <span className="font-mono">{serverUrl}</span>
-                <button
-                  onClick={() => setSettingsOpen(true)}
-                  className="flex items-center gap-1 text-indigo-400 hover:underline"
-                >
-                  <Settings className="h-3 w-3" />
-                  Cambiar URL
-                </button>
-              </div>
+              {githubUser && (
+                <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)]">
+                  <GitHubIcon className="h-3.5 w-3.5 text-white" />
+                  GitHub vinculado localmente: @{githubUser.login}
+                </div>
+              )}
             </div>
 
-            <div
-              className="space-y-3 rounded-lg border p-4"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <div className="flex gap-4 border-b pb-2 text-xs" style={{ borderColor: 'var(--border-hairline)' }}>
+            <div className="space-y-3">
+              <div
+                className="flex gap-4 border-b pb-2 text-xs"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
                 <button
                   onClick={() => setMode('login')}
-                  className={mode === 'login' ? 'font-medium text-indigo-400' : 'text-[var(--text-muted)]'}
+                  className={
+                    mode === 'login' ? 'font-medium text-indigo-400' : 'text-[var(--text-muted)]'
+                  }
                 >
                   Iniciar sesión
                 </button>
                 <button
                   onClick={() => setMode('register')}
-                  className={mode === 'register' ? 'font-medium text-indigo-400' : 'text-[var(--text-muted)]'}
+                  className={
+                    mode === 'register'
+                      ? 'font-medium text-indigo-400'
+                      : 'text-[var(--text-muted)]'
+                  }
                 >
                   Crear cuenta
                 </button>
@@ -137,7 +227,7 @@ export function SocialView() {
                 <input
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder={mode === 'login' ? 'Username o email' : 'Username (ej. jordi)'}
+                  placeholder={mode === 'login' ? 'Usuario o email' : 'Username (ej. jordi)'}
                   className="w-full rounded border px-2.5 py-1.5 outline-none"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
@@ -173,55 +263,75 @@ export function SocialView() {
                 <button
                   onClick={() => void handleAuth()}
                   disabled={busy}
-                  className="w-full rounded bg-indigo-600 py-1.5 font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                  className="w-full rounded bg-indigo-600 py-2 font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
                 >
-                  {busy ? 'Conectando...' : mode === 'login' ? 'Entrar' : 'Registrarse'}
+                  {busy ? 'Conectando...' : mode === 'login' ? 'Entrar a Zynk Cloud' : 'Crear cuenta'}
                 </button>
               </div>
             </div>
           </section>
         ) : (
           <section
-            className="flex flex-col justify-between gap-4 border-b pb-6 sm:flex-row sm:items-center"
-            style={{ borderColor: 'var(--border-hairline)' }}
+            className="flex flex-col justify-between gap-4 rounded-xl border p-5 sm:flex-row sm:items-center"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
           >
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/10 font-mono text-sm font-semibold text-indigo-400">
-                {currentUser.username[0]?.toUpperCase()}
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h1 className="text-base font-semibold text-[var(--text-primary)]">
+            <div className="flex items-center gap-4">
+              {githubUser?.avatarUrl ? (
+                <img
+                  src={githubUser.avatarUrl}
+                  alt={currentUser.username}
+                  className="h-12 w-12 rounded-xl border border-indigo-500/30 object-cover"
+                />
+              ) : (
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-500/15 font-mono text-base font-bold text-indigo-300">
+                  {currentUser.username[0]?.toUpperCase()}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
                     @{currentUser.username}
-                  </h1>
+                  </span>
                   <button
                     onClick={() => {
                       navigator.clipboard?.writeText(currentUser.friend_code).catch(() => {});
                       pushToast('info', 'Código amigo copiado');
                     }}
-                    className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
                     {currentUser.friend_code}
                     <Copy className="h-2.5 w-2.5" />
                   </button>
+                  {githubUser && (
+                    <span className="flex items-center gap-1 rounded bg-white/[0.06] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]">
+                      <GitHubIcon className="h-3 w-3" />@{githubUser.login}
+                    </span>
+                  )}
                 </div>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {xp} XP · Racha {currentStreak}d · {completedMissionIds.length} misiones
-                </p>
+
+                <div className="flex items-center gap-4 font-mono text-[11px] text-[var(--text-secondary)]">
+                  <span>{xp} XP</span>
+                  <span className="flex items-center gap-1">
+                    <Flame className="h-3 w-3 text-amber-400" />
+                    {currentStreak}d racha
+                  </span>
+                  <span>{friends.filter((f) => f.status === 'accepted').length} amigos</span>
+                </div>
               </div>
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 onClick={() => void refreshSocialData()}
-                className="flex items-center gap-1.5 rounded border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                className="flex items-center gap-1.5 rounded border border-[var(--border-hairline)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Sincronizar
               </button>
               <button
                 onClick={() => void logoutSocial()}
-                className="flex items-center gap-1.5 rounded border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10"
+                className="flex items-center gap-1.5 rounded border border-[var(--border-hairline)] px-3 py-1.5 text-xs text-red-400 hover:bg-red-500/10"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Salir
@@ -230,99 +340,20 @@ export function SocialView() {
           </section>
         )}
 
-        {/* Snapshot Loader + Safe Read-Only Preview */}
-        <section className="space-y-3">
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              Snapshots de código compartidos
-            </span>
-            <div className="flex gap-1.5">
-              <input
-                value={slugInput}
-                onChange={(e) => setSlugInput(e.target.value)}
-                placeholder="Pegar código de snapshot..."
-                className="w-52 rounded border px-2.5 py-1 font-mono text-xs outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                }}
-              />
-              <button
-                onClick={() => slugInput && void openSnippetBySlug(slugInput)}
-                className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2.5 py-1 text-xs text-[var(--text-primary)] hover:border-indigo-500/40"
-              >
-                <Search className="h-3 w-3" />
-                Abrir
-              </button>
-            </div>
-          </div>
-
-          {previewSnippet && (
-            <div
-              className="space-y-3 rounded-lg border p-4"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'rgba(99, 102, 241, 0.4)',
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    {previewSnippet.title}
-                  </span>
-                  <span className="ml-2 text-[11px] text-[var(--text-muted)]">
-                    por @{previewSnippet.author?.username ?? 'anónimo'} · Solo lectura
-                  </span>
-                </div>
-                <button
-                  onClick={closeSnippetPreview}
-                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              {previewSnippet.files_json.map((f) => (
-                <div key={f.name} className="space-y-1">
-                  <div className="font-mono text-[11px] text-indigo-400">{f.name}</div>
-                  <pre
-                    className="max-h-52 overflow-auto rounded border p-3 font-mono text-xs text-[var(--text-secondary)]"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-hairline)',
-                    }}
-                  >
-                    {f.content}
-                  </pre>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {snippetFeed.length > 0 && (
-            <div className="divide-y border-y" style={{ borderColor: 'var(--border-hairline)' }}>
-              {snippetFeed.map((s) => (
-                <button
-                  key={s.slug}
-                  onClick={() => void openSnippetBySlug(s.slug)}
-                  className="flex w-full items-center justify-between py-2 px-1 text-left text-xs hover:bg-white/[0.02]"
-                  style={{ borderColor: 'var(--border-hairline)' }}
-                >
-                  <span>
-                    <span className="font-medium text-[var(--text-primary)]">{s.title}</span>
-                    <span className="ml-2 text-[var(--text-muted)]">@{s.username}</span>
-                  </span>
-                  <span className="font-mono text-[11px] text-indigo-400">{s.slug}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Friends + Achievements Grid */}
-        <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
-          <section className="space-y-3">
-            <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              Amigos
+        {/* Friends Activity + Community Snippets Grid */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* Friends & Live Share */}
+          <section
+            className="space-y-4 rounded-xl border p-5"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Amigos & Pair Programming
+              </span>
+              <span className="font-mono text-[10.5px] text-emerald-400">
+                {presenceUsers.length} en línea
+              </span>
             </div>
 
             {currentUser && (
@@ -336,7 +367,7 @@ export function SocialView() {
                   placeholder="@username o código ZYNK-XXXX"
                   className="flex-1 rounded border px-2.5 py-1.5 text-xs outline-none"
                   style={{
-                    backgroundColor: 'var(--bg-surface)',
+                    backgroundColor: 'var(--bg-canvas)',
                     borderColor: 'var(--border-hairline)',
                   }}
                 />
@@ -350,10 +381,12 @@ export function SocialView() {
               </div>
             )}
 
-            <div className="divide-y border-y" style={{ borderColor: 'var(--border-hairline)' }}>
+            <div className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
               {friends.length === 0 ? (
-                <div className="py-4 text-xs text-[var(--text-muted)]">
-                  {currentUser ? 'Añade a tus amigos con su @username o código.' : 'Conecta tu cuenta para gestionar amigos.'}
+                <div className="py-5 text-xs text-[var(--text-muted)]">
+                  {currentUser
+                    ? 'Añade amigos con su @username o código ZYNK-XXXX para programar juntos en vivo.'
+                    : 'Inicia sesión para conectar con amigos e invitarles a Live Share.'}
                 </div>
               ) : (
                 friends.map((f) => {
@@ -363,31 +396,44 @@ export function SocialView() {
                   return (
                     <div
                       key={f.friendship_id}
-                      className="flex items-center justify-between py-2.5 text-xs"
-                      style={{ borderColor: 'var(--border-hairline)' }}
+                      className="flex items-center justify-between gap-2 py-2.5 text-xs"
                     >
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex items-center gap-2 font-medium text-[var(--text-primary)]">
                           <Circle
-                            className={`h-2 w-2 ${
+                            className={`h-2 w-2 shrink-0 ${
                               live ? 'fill-emerald-500 text-emerald-500' : 'fill-zinc-600 text-zinc-600'
                             }`}
                           />
-                          @{f.username}
+                          <span className="truncate">@{f.username}</span>
                           {f.status === 'pending' && (
                             <span className="text-[10px] text-amber-400">
                               ({incomingPending ? 'te invitó' : 'pendiente'})
                             </span>
                           )}
                         </div>
-                        {live?.missionTitle && (
-                          <div className="pl-4 text-[11px] text-[var(--text-muted)]">
-                            En: {live.missionTitle}
-                          </div>
-                        )}
+                        <div className="pl-4 text-[11px] text-[var(--text-muted)]">
+                          {live?.missionTitle
+                            ? `En Aprender: ${live.missionTitle}`
+                            : live?.status === 'coding'
+                              ? 'Programando en el IDE'
+                              : live
+                                ? 'En línea'
+                                : `${f.xp} XP · Desconectado`}
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex shrink-0 items-center gap-1">
+                        {f.status === 'accepted' && (
+                          <button
+                            onClick={() => handleStartLiveCollabWith(f.username)}
+                            className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2 py-1 text-[10.5px] text-indigo-300 hover:border-indigo-500/40"
+                            title="Crear sala Live Share e invitar"
+                          >
+                            <Share2 className="h-3 w-3" />
+                            Live Share
+                          </button>
+                        )}
                         {incomingPending && (
                           <button
                             onClick={() => void acceptFriendReq(f.friendship_id)}
@@ -412,44 +458,141 @@ export function SocialView() {
             </div>
           </section>
 
-          <section className="space-y-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              <Award className="h-3.5 w-3.5" />
-              Logros
+          {/* Community Snippets */}
+          <section
+            className="space-y-4 rounded-xl border p-5"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Snippets compartidos
+              </span>
+              <div className="flex gap-1.5">
+                <input
+                  value={slugInput}
+                  onChange={(e) => setSlugInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && slugInput) void openSnippetBySlug(slugInput);
+                  }}
+                  placeholder="Código snippet..."
+                  className="w-36 rounded border px-2 py-1 font-mono text-[11px] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                />
+                <button
+                  onClick={() => slugInput && void openSnippetBySlug(slugInput)}
+                  className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] hover:border-indigo-500/40"
+                >
+                  <Search className="h-3 w-3" />
+                  Abrir
+                </button>
+              </div>
             </div>
 
-            <div className="divide-y border-y" style={{ borderColor: 'var(--border-hairline)' }}>
-              {(achievements.length > 0
-                ? achievements
-                : LOCAL_ACHIEVEMENTS.map((a) => ({
-                    ...a,
-                    unlocked:
-                      (a.key === 'first_mission' && completedMissionIds.length > 0) ||
-                      (a.key === 'bug_hunter' && completedMissionIds.some((id) => id.includes('bug'))) ||
-                      (a.key === 'bot_builder' && completedMissionIds.some((id) => id.startsWith('bot-'))) ||
-                      (a.key === 'five_missions' && completedMissionIds.length >= 5),
-                    unlockedAt: null,
-                  }))
-              ).map((item) => (
-                <div
-                  key={item.key}
-                  className={`flex items-center justify-between py-2.5 text-xs ${
-                    item.unlocked ? '' : 'opacity-45'
-                  }`}
-                  style={{ borderColor: 'var(--border-hairline)' }}
-                >
+            {previewSnippet ? (
+              <div
+                className="space-y-3 rounded-lg border p-3.5"
+                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'rgba(99, 102, 241, 0.4)' }}
+              >
+                <div className="flex items-center justify-between">
                   <div>
-                    <div className="font-medium text-[var(--text-primary)]">{item.name}</div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">{item.description}</div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      {previewSnippet.title}
+                    </div>
+                    <div className="text-[10.5px] text-[var(--text-muted)]">
+                      por @{previewSnippet.author?.username ?? 'anónimo'}
+                    </div>
                   </div>
-                  <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => void handleImportSnippetToIde()}
+                      className="flex items-center gap-1 rounded bg-indigo-600 px-2.5 py-1 text-[10.5px] font-medium text-white hover:bg-indigo-500"
+                    >
+                      <FolderCode className="h-3 w-3" />
+                      Abrir en mi IDE
+                    </button>
+                    <button
+                      onClick={closeSnippetPreview}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                {previewSnippet.files_json.map((f) => (
+                  <pre
+                    key={f.name}
+                    className="selectable-text max-h-44 overflow-auto rounded border p-2.5 font-mono text-[11px] text-[var(--text-secondary)]"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    {f.content}
+                  </pre>
+                ))}
+              </div>
+            ) : snippetFeed.length === 0 ? (
+              <div className="py-5 text-xs text-[var(--text-muted)]">
+                Todavía no hay snippets compartidos en tu red.
+              </div>
+            ) : (
+              <div className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
+                {snippetFeed.map((s) => (
+                  <button
+                    key={s.slug}
+                    onClick={() => void openSnippetBySlug(s.slug)}
+                    className="flex w-full items-center justify-between py-2.5 text-left text-xs hover:bg-white/[0.02]"
+                  >
+                    <span>
+                      <span className="font-medium text-[var(--text-primary)]">{s.title}</span>
+                      <span className="ml-2 text-[var(--text-muted)]">@{s.username}</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-indigo-400">{s.slug}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Visual Achievements */}
+        <section className="space-y-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <Award className="h-3.5 w-3.5 text-amber-400" />
+            Logros de desarrollador
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(achievements.length > 0
+              ? achievements
+              : LOCAL_ACHIEVEMENTS.map((a) => ({
+                  ...a,
+                  unlocked:
+                    (a.key === 'first_mission' && completedMissionIds.length > 0) ||
+                    (a.key === 'bug_hunter' && completedMissionIds.some((id) => id.includes('bug'))) ||
+                    (a.key === 'bot_builder' && completedMissionIds.some((id) => id.startsWith('bot-'))) ||
+                    (a.key === 'five_missions' && completedMissionIds.length >= 5),
+                  unlockedAt: null,
+                }))
+            ).map((item) => (
+              <div
+                key={item.key}
+                className={`rounded-lg border p-3.5 text-xs ${
+                  item.unlocked ? 'border-emerald-500/30' : 'opacity-50'
+                }`}
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: item.unlocked ? undefined : 'var(--border-hairline)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[var(--text-primary)]">{item.name}</span>
+                  <span className="font-mono text-[11px] text-emerald-400">
                     {item.unlocked ? '✓' : '—'}
                   </span>
                 </div>
-              ))}
-            </div>
-          </section>
-        </div>
+                <p className="mt-1 text-[11px] text-[var(--text-secondary)]">{item.description}</p>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     </div>
   );

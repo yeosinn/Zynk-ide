@@ -6,6 +6,11 @@ use std::process::Command;
 const MAX_TREE_ENTRIES: usize = 350;
 const MAX_TREE_DEPTH: usize = 4;
 
+fn clean_unc_string(path: &Path) -> String {
+    let raw = path.to_string_lossy().to_string();
+    raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeEntry {
@@ -100,14 +105,14 @@ fn read_tree_recursive(dir: &Path, depth: usize, counter: &mut usize) -> Vec<Tre
             let children = read_tree_recursive(&path, depth + 1, counter);
             dirs.push(TreeEntry {
                 name,
-                path: path.to_string_lossy().to_string(),
+                path: clean_unc_string(&path),
                 is_dir: true,
                 children,
             });
         } else {
             files.push(TreeEntry {
                 name,
-                path: path.to_string_lossy().to_string(),
+                path: clean_unc_string(&path),
                 is_dir: false,
                 children: Vec::new(),
             });
@@ -174,7 +179,36 @@ pub fn create_workspace_entry(
         }
         fs::write(&target, b"").map_err(|e| format!("No se pudo crear archivo: {e}"))?;
     }
-    Ok(target.to_string_lossy().to_string())
+    Ok(clean_unc_string(&target))
+}
+
+#[tauri::command]
+pub fn rename_workspace_entry(
+    root_path: String,
+    old_path: String,
+    new_rel_path: String,
+) -> Result<String, String> {
+    let clean_new = new_rel_path.trim().replace("..", "");
+    if clean_new.is_empty() || clean_new.starts_with('/') || clean_new.starts_with('\\') {
+        return Err("Nuevo nombre inválido".to_string());
+    }
+    let root = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
+    let from = resolve_within_root(&root_path, &old_path)?;
+    if from == root {
+        return Err("No puedes renombrar la raíz".to_string());
+    }
+    let to = root.join(clean_new);
+    if !to.starts_with(&root) {
+        return Err("La ruta destino sale del proyecto".to_string());
+    }
+    if to.exists() {
+        return Err("Ya existe un elemento con ese nombre".to_string());
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::rename(&from, &to).map_err(|e| format!("No se pudo renombrar: {e}"))?;
+    Ok(clean_unc_string(&to))
 }
 
 #[tauri::command]

@@ -300,15 +300,15 @@ pub fn ext_create_scaffold(
                 "author": author,
                 "description": description,
                 "category": "commands",
-                "permissions": ["editor:read", "editor:write", "commands:register", "toast"],
+                "permissions": ["editor:read", "editor:write", "commands:register", "toast", "workspace:read"],
                 "main": "./index.js"
             }))
             .unwrap(),
             vec![(
                 "index.js",
                 format!(
-                    "// Extensión ZynkIDE: {}\nexport function activate(zynk) {{\n  zynk.commands.register({{\n    id: '{}.hello',\n    title: '{}: Insertar cabecera limpia',\n    run: () => {{\n      const file = zynk.editor.getActiveFile();\n      if (!file) {{\n        zynk.ui.showToast('info', 'Abre un archivo primero');\n        return;\n      }}\n      zynk.editor.setContent(`// Archivo: ${{file.name}}\\n` + file.content);\n      zynk.ui.showToast('success', 'Cabecera añadida por {}');\n    }}\n  }});\n}}\n",
-                    name, safe_id, name, name
+                    "// Extensión ZynkIDE v2: {}\nexport function activate(zynk) {{\n  zynk.commands.register({{\n    id: '{}.format',\n    title: '{}: Insertar timestamp o limpiar espacios',\n    run: () => {{\n      const sel = zynk.editor.getSelection();\n      if (sel) {{\n        zynk.editor.replaceSelection(sel.trim());\n        zynk.ui.showToast('success', 'Selección limpia con {}');\n        return;\n      }}\n      const file = zynk.editor.getActiveFile();\n      if (!file) {{\n        zynk.ui.showToast('info', 'Abre un archivo primero');\n        return;\n      }}\n      zynk.editor.insertAtCursor('// [{}] ' + new Date().toISOString() + '\\n');\n      zynk.ui.showToast('success', 'Timestamp insertado en cursor');\n    }}\n  }});\n}}\n",
+                    name, safe_id, name, name, name
                 ),
             )],
         ),

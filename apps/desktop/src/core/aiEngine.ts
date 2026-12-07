@@ -1,8 +1,10 @@
-import type { AiTutorConfig, DiscoveredSkill } from '@zynkide/shared';
+import type { AiImageAttachment, AiTutorConfig, DiscoveredSkill } from '@zynkide/shared';
 
 export interface AiChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  imagePreviews?: string[];
+  attachedNames?: string[];
   proposedCode?: string;
 }
 
@@ -10,16 +12,17 @@ const TUTOR_SYSTEM = `Eres el Tutor Socrático de ZynkIDE.
 Reglas:
 1. Responde en español conciso (máx 4-5 líneas).
 2. NUNCA regales el código completo de la solución.
-3. Da pistas conceptuales basadas en el código y error del alumno.`;
+3. Da pistas conceptuales basadas en el código, imágenes o error del alumno.`;
 
 const AGENT_SYSTEM = `Eres Zynk Agent, un asistente de ingeniería integrado en ZynkIDE.
 Reglas:
 1. Responde en español claro y directo.
-2. Si el usuario pide modificar o arreglar el archivo activo, explica brevemente el cambio y devuelve el archivo COMPLETO actualizado dentro de estos delimitadores exactos:
+2. Analiza el archivo activo, los archivos adjuntos y las capturas de pantalla si las hay.
+3. Si el usuario pide modificar o arreglar el archivo activo, explica brevemente el cambio y devuelve el archivo COMPLETO actualizado dentro de estos delimitadores exactos:
 <<<ZYNK_PATCH>>>
 ...código completo...
 <<<END_ZYNK_PATCH>>>
-3. Si solo pregunta algo conceptual, responde sin emitir el bloque ZYNK_PATCH.`;
+4. Si solo pregunta algo conceptual, responde sin emitir el bloque ZYNK_PATCH.`;
 
 export function extractProposedPatch(text: string): string | undefined {
   const match = text.match(/<<<ZYNK_PATCH>>>\s*([\s\S]*?)\s*<<<END_ZYNK_PATCH>>>/);
@@ -60,6 +63,8 @@ export async function runUnifiedAi(params: {
   lastError?: string;
   missionSummary?: string;
   workspacePaths?: string[];
+  attachedFiles?: { name: string; content: string }[];
+  images?: AiImageAttachment[];
   activeSkills?: DiscoveredSkill[];
   question: string;
   signal?: AbortSignal;
@@ -72,6 +77,8 @@ export async function runUnifiedAi(params: {
     lastError,
     missionSummary,
     workspacePaths,
+    attachedFiles,
+    images = [],
     activeSkills,
     question,
     signal,
@@ -82,7 +89,10 @@ export async function runUnifiedAi(params: {
   }
 
   // Zero-trust guard against accidentally sending .env secrets
-  if (filename.toLowerCase().includes('.env')) {
+  if (
+    filename.toLowerCase().includes('.env') ||
+    attachedFiles?.some((f) => f.name.toLowerCase().includes('.env'))
+  ) {
     throw new Error('Por seguridad, ZynkIDE bloquea el envío de archivos .env a proveedores externos.');
   }
 
@@ -96,13 +106,20 @@ export async function runUnifiedAi(params: {
       ? `Archivos del proyecto (${workspacePaths.length}): ${workspacePaths.slice(0, 35).join(', ')}\n`
       : '';
 
+  const extraFilesBlock =
+    attachedFiles && attachedFiles.length > 0
+      ? `\nArchivos adicionales adjuntos:\n${attachedFiles
+          .map((f) => `--- ${f.name} ---\n\`\`\`\n${f.content.slice(0, 4500)}\n\`\`\``)
+          .join('\n')}\n`
+      : '';
+
   const systemPrompt = (mode === 'tutor' ? TUTOR_SYSTEM : AGENT_SYSTEM) + skillsBlock;
   const userPrompt = `Archivo activo: ${filename}
 ${treeBlock}${missionSummary ? `Contexto de misión: ${missionSummary}\n` : ''}Código actual:
 \`\`\`
 ${code.slice(0, 8000)}
 \`\`\`
-${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petición: ${question}`;
+${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petición: ${question}`;
 
   let rawReply = '';
 
@@ -118,7 +135,11 @@ ${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petici�
           stream: false,
           messages: [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
+            {
+              role: 'user',
+              content: userPrompt,
+              ...(images.length > 0 ? { images: images.map((img) => img.dataBase64) } : {}),
+            },
           ],
         }),
       },
@@ -133,6 +154,15 @@ ${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petici�
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+    const parts: unknown[] = [
+      { text: userPrompt },
+      ...images.map((img) => ({
+        inlineData: {
+          mimeType: img.mimeType,
+          data: img.dataBase64,
+        },
+      })),
+    ];
     const res = await fetchWithRetry(
       url,
       {
@@ -140,7 +170,7 @@ ${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petici�
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          contents: [{ role: 'user', parts }],
         }),
       },
       signal
@@ -152,6 +182,17 @@ ${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petici�
     rawReply = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'Sin respuesta';
   } else if (config.provider === 'claude') {
     if (!config.apiKey) throw new Error('Falta tu API Key de Anthropic Claude en Ajustes.');
+    const contentBlocks: unknown[] = [
+      ...images.map((img) => ({
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: img.mimeType,
+          data: img.dataBase64,
+        },
+      })),
+      { type: 'text', text: userPrompt },
+    ];
     const res = await fetchWithRetry(
       'https://api.anthropic.com/v1/messages',
       {
@@ -166,7 +207,7 @@ ${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petici�
           model: config.model || 'claude-3-5-sonnet-latest',
           max_tokens: 2048,
           system: systemPrompt,
-          messages: [{ role: 'user', content: userPrompt }],
+          messages: [{ role: 'user', content: contentBlocks }],
         }),
       },
       signal
@@ -177,6 +218,17 @@ ${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petici�
   } else {
     if (!config.apiKey) throw new Error('Falta tu API Key en Ajustes.');
     const base = (config.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const userContent: unknown =
+      images.length > 0
+        ? [
+            { type: 'text', text: userPrompt },
+            ...images.map((img) => ({
+              type: 'image_url',
+              image_url: { url: `data:${img.mimeType};base64,${img.dataBase64}` },
+            })),
+          ]
+        : userPrompt;
+
     const res = await fetchWithRetry(
       `${base}/chat/completions`,
       {
@@ -190,7 +242,7 @@ ${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petici�
           temperature: 0.25,
           messages: [
             { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
+            { role: 'user', content: userContent },
           ],
         }),
       },

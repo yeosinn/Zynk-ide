@@ -26,7 +26,7 @@ export function TerminalDrawer({
     consoleExpanded,
     consoleTab,
     consoleEntries,
-    appInfo,
+    workspaceRoot,
     testResultsByMission,
     activeMissionId,
     toggleConsole,
@@ -98,8 +98,12 @@ export function TerminalDrawer({
             </button>
           )}
 
-          <span className="font-mono text-[10px] text-[var(--text-muted)]">
-            {appInfo?.runtime ?? 'local'}
+          <span
+            className="hidden max-w-[260px] truncate rounded border px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] sm:inline"
+            style={{ borderColor: 'var(--border-hairline)' }}
+            title={workspaceRoot ?? 'Sin carpeta abierta'}
+          >
+            {workspaceRoot ? workspaceRoot : '~'}
           </span>
         </div>
 
@@ -148,7 +152,7 @@ export function TerminalDrawer({
       )}
 
       {consoleTab !== 'terminal' && (
-        <div className="flex-1 overflow-y-auto px-3 py-2 font-mono text-xs">
+        <div className="selectable-text flex-1 overflow-y-auto px-3 py-2 font-mono text-xs">
           {consoleTab === 'tests' && showTestTab ? (
             testResults.length === 0 ? (
               <div className="text-[var(--text-muted)]">Pulsa Test para ejecutar la suite.</div>

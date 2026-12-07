@@ -23,6 +23,11 @@
     --accent: #4f46e5;
   }
 
+  * {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
@@ -34,7 +39,19 @@
       Roboto,
       sans-serif;
     overflow: hidden;
-    user-select: none;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"],
+  .monaco-editor,
+  .monaco-editor *,
+  .xterm,
+  .xterm *,
+  .selectable-text,
+  .selectable-text * {
+    user-select: text !important;
+    -webkit-user-select: text !important;
   }
 
   code,
@@ -47,7 +64,6 @@
       ui-monospace,
       SFMono-Regular,
       monospace;
-    user-select: text;
   }
 }
 

@@ -1,10 +1,18 @@
 import { useEffect, useState } from 'react';
-import { GitBranch, GitFork, Loader2, X } from 'lucide-react';
+import { GitBranch, GitFork, Lock, Loader2, X } from 'lucide-react';
 import { isTauriEnvironment } from '../core/bridge';
 import { useZynkStore } from '../core/store';
 
 export function GitCloneModal() {
-  const { gitCloneOpen, setGitCloneOpen, cloneGithubRepo, pushToast } = useZynkStore();
+  const {
+    gitCloneOpen,
+    githubUser,
+    githubRepos,
+    setGitCloneOpen,
+    cloneGithubRepo,
+    setSettingsOpen,
+    pushToast,
+  } = useZynkStore();
   const [urlOrSlug, setUrlOrSlug] = useState('yeosinn/Zynk-ide');
   const [branch, setBranch] = useState('');
   const [shallow, setShallow] = useState(true);
@@ -29,8 +37,9 @@ export function GitCloneModal() {
 
   if (!gitCloneOpen) return null;
 
-  const handleClone = async () => {
-    if (!urlOrSlug.trim() || busy) return;
+  const handleClone = async (explicitRepo?: string, explicitBranch?: string) => {
+    const target = (explicitRepo ?? urlOrSlug).trim();
+    if (!target || busy) return;
     setBusy(true);
     setStatusMsg(
       isTauriEnvironment()
@@ -38,7 +47,7 @@ export function GitCloneModal() {
         : 'Importando árbol público desde GitHub...'
     );
     try {
-      await cloneGithubRepo(urlOrSlug.trim(), branch.trim() || undefined, shallow);
+      await cloneGithubRepo(target, (explicitBranch ?? branch).trim() || undefined, shallow);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : String(err));
       setStatusMsg(null);
@@ -123,15 +132,47 @@ export function GitCloneModal() {
             )}
           </div>
 
-          <p className="text-[11px] text-[var(--text-muted)]">
-            {isTauriEnvironment()
-              ? 'Al pulsar Clonar te pedirá la carpeta destino y abrirá el proyecto directo en el IDE.'
-              : 'En versión Web importa los archivos de repositorios públicos al entorno virtual del navegador.'}
-          </p>
+          {/* Connected GitHub account quick picker */}
+          {githubUser ? (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Tus repos de @{githubUser.login} (clic para clonar)
+              </div>
+              <div
+                className="max-h-36 divide-y overflow-y-auto rounded border"
+                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+              >
+                {githubRepos.map((repo) => (
+                  <button
+                    key={repo.fullName}
+                    disabled={busy}
+                    onClick={() => void handleClone(repo.cloneUrl, repo.defaultBranch)}
+                    className="flex w-full items-center justify-between px-2.5 py-1.5 text-left font-mono text-[11px] text-[var(--text-secondary)] hover:bg-white/[0.05] hover:text-[var(--text-primary)]"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {repo.private && <Lock className="h-3 w-3 shrink-0 text-amber-400" />}
+                      <span className="truncate">{repo.fullName}</span>
+                    </span>
+                    <span className="text-[10px] text-[var(--text-muted)]">{repo.defaultBranch}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <button
+              onClick={() => {
+                setGitCloneOpen(false);
+                setSettingsOpen(true);
+              }}
+              className="text-[11px] text-indigo-400 hover:underline"
+            >
+              ¿Repos privados? Conecta tu cuenta GitHub en Ajustes
+            </button>
+          )}
 
           {statusMsg && (
             <div className="flex items-center gap-2 rounded border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 font-mono text-[11px] text-indigo-300">
-              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
+              {busy && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
               <span className="truncate">{statusMsg}</span>
             </div>
           )}

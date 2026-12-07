@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
-import type { WorkspaceTreeEntry } from '@zynkide/shared';
-import { Check, EyeOff, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
+import type { AiImageAttachment, WorkspaceTreeEntry } from '@zynkide/shared';
+import { Check, EyeOff, ImagePlus, Paperclip, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react';
 import { runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
+import { readWorkspaceFile } from '../../core/bridge';
 import { useZynkStore } from '../../core/store';
 import { ZynkDiffViewer } from '../../components/ZynkMonacoEditor';
 
@@ -13,12 +14,32 @@ function flattenWorkspacePaths(entries: WorkspaceTreeEntry[], acc: string[] = []
   return acc;
 }
 
+async function fileToAttachment(file: File): Promise<AiImageAttachment> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      resolve({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name || 'captura.png',
+        mimeType: file.type || 'image/png',
+        dataBase64: base64,
+        previewUrl: dataUrl,
+      });
+    };
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function AiAgentPanel() {
   const {
     aiConfig,
     aiPanelWidth,
     editorRightOpen,
     pureCodeMode,
+    workspaceRoot,
     workspaceTree,
     workspaceActiveFile,
     workspaceFileContents,
@@ -38,6 +59,9 @@ export function AiAgentPanel() {
   const [prompt, setPrompt] = useState('');
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
+  const [images, setImages] = useState<AiImageAttachment[]>([]);
+  const [attachedPaths, setAttachedPaths] = useState<string[]>([]);
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [pendingPatch, setPendingPatch] = useState<{
     filename: string;
     original: string;
@@ -49,6 +73,7 @@ export function AiAgentPanel() {
 
   const activeSkills =
     workspaceExtensions?.skills.filter((s) => activeSkillNames.includes(s.name)) ?? [];
+  const allProjectFiles = flattenWorkspacePaths(workspaceTree);
 
   const startResize = (startEvt: React.MouseEvent) => {
     startEvt.preventDefault();
@@ -56,8 +81,7 @@ export function AiAgentPanel() {
     const initialW = aiPanelWidth;
 
     const onMove = (moveEvt: MouseEvent) => {
-      const delta = startX - moveEvt.clientX;
-      setAiPanelWidth(initialW + delta);
+      setAiPanelWidth(initialW + (startX - moveEvt.clientX));
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
@@ -67,23 +91,86 @@ export function AiAgentPanel() {
     window.addEventListener('mouseup', onUp);
   };
 
+  const addImageFiles = async (fileList: FileList | File[]) => {
+    const items = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
+    if (items.length === 0) return;
+    const converted = await Promise.all(items.slice(0, 4).map(fileToAttachment));
+    setImages((prev) => [...prev, ...converted].slice(0, 5));
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    const files: File[] = [];
+    for (const item of Array.from(e.clipboardData.items)) {
+      if (item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void addImageFiles(files);
+      pushToast('info', 'Captura añadida al prompt');
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    if (e.dataTransfer.files?.length > 0) {
+      void addImageFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleImageInput = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files?.length) {
+      void addImageFiles(e.target.files);
+    }
+    e.target.value = '';
+  };
+
+  const toggleAttachFile = (path: string) => {
+    setAttachedPaths((prev) =>
+      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path].slice(0, 6)
+    );
+  };
+
   const handleSend = async () => {
     const q = prompt.trim();
-    if (!q || busy) return;
+    if ((!q && images.length === 0) || busy) return;
 
-    if (!workspaceActiveFile) {
-      pushToast('info', 'Abre un archivo primero para que el Agente lo analice');
-      return;
-    }
-
-    const code = workspaceFileContents[workspaceActiveFile] ?? '';
+    const activeName = workspaceActiveFile
+      ? workspaceActiveFile.split(/[/\\]/).pop() ?? workspaceActiveFile
+      : 'contexto-sin-archivo.txt';
+    const code = workspaceActiveFile ? (workspaceFileContents[workspaceActiveFile] ?? '') : '';
     const lastError =
       [...consoleEntries]
         .reverse()
         .find((e) => e.level === 'stderr' || e.level === 'fail')?.text ?? '';
 
-    setMessages((prev) => [...prev, { role: 'user', content: q }]);
+    const loadedExtras: { name: string; content: string }[] = [];
+    if (workspaceRoot) {
+      for (const path of attachedPaths) {
+        try {
+          const cached = workspaceFileContents[path];
+          const text = cached ?? (await readWorkspaceFile(workspaceRoot, path));
+          loadedExtras.push({ name: path.split(/[/\\]/).pop() ?? path, content: text });
+        } catch {
+          // skip unreadable file
+        }
+      }
+    }
+
+    const snapImages = [...images];
+    setMessages((prev) => [
+      ...prev,
+      {
+        role: 'user',
+        content: q || '(Captura de pantalla enviada)',
+        imagePreviews: snapImages.map((img) => img.previewUrl),
+        attachedNames: loadedExtras.map((f) => f.name),
+      },
+    ]);
     setPrompt('');
+    setImages([]);
     setBusy(true);
 
     const ctrl = new AbortController();
@@ -93,17 +180,19 @@ export function AiAgentPanel() {
       const reply = await runUnifiedAi({
         mode: 'agent',
         config: aiConfig,
-        filename: workspaceActiveFile.split(/[/\\]/).pop() ?? workspaceActiveFile,
+        filename: activeName,
         code,
         lastError,
-        workspacePaths: flattenWorkspacePaths(workspaceTree),
+        workspacePaths: allProjectFiles,
+        attachedFiles: loadedExtras,
+        images: snapImages,
         activeSkills,
-        question: q,
+        question: q || 'Analiza esta captura de pantalla y dime qué error o mejora ves.',
         signal: ctrl.signal,
       });
 
       setMessages((prev) => [...prev, reply]);
-      if (reply.proposedCode) {
+      if (reply.proposedCode && workspaceActiveFile) {
         setPendingPatch({
           filename: workspaceActiveFile,
           original: code,
@@ -123,6 +212,8 @@ export function AiAgentPanel() {
 
   return (
     <aside
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDrop}
       className="relative flex shrink-0 flex-col border-l"
       style={{
         width: `${aiPanelWidth}px`,
@@ -130,7 +221,6 @@ export function AiAgentPanel() {
         borderColor: 'var(--border-hairline)',
       }}
     >
-      {/* Drag Resize Handle */}
       <div
         onMouseDown={startResize}
         className="absolute -left-[2px] top-0 z-20 h-full w-1 cursor-col-resize transition hover:bg-indigo-500/60"
@@ -195,7 +285,6 @@ export function AiAgentPanel() {
         </div>
       )}
 
-      {/* Diff Review Preview */}
       {pendingPatch && (
         <div
           className="flex h-64 shrink-0 flex-col border-b"
@@ -236,51 +325,162 @@ export function AiAgentPanel() {
         </div>
       )}
 
-      {/* Chat Log */}
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+      {/* Chat Log (selectable-text allowed here!) */}
+      <div className="selectable-text flex-1 space-y-2.5 overflow-y-auto p-3">
         {messages.length === 0 ? (
           <div className="space-y-2 text-xs leading-relaxed text-[var(--text-muted)]">
             <p>
-              Pídele al Agente que explique una función, refactorice el archivo actual o encuentre un bug.
+              Pídele al Agente que explique código, arregle bugs o refactorice archivos.
             </p>
             <p className="text-[11px]">
-              Pulsa <kbd className="font-mono text-[10px]">Ctrl+I</kbd> cuando quieras esconder o mostrar este panel.
+              Puedes pegar capturas de pantalla directo con <kbd className="font-mono text-[10px]">Ctrl+V</kbd>, arrastrar imágenes o adjuntar más archivos del proyecto.
             </p>
           </div>
         ) : (
           messages.map((m, i) => (
             <div
               key={i}
-              className={`whitespace-pre-wrap rounded-md px-2.5 py-2 text-xs leading-relaxed ${
+              className={`space-y-1.5 whitespace-pre-wrap rounded-md px-2.5 py-2 text-xs leading-relaxed ${
                 m.role === 'user'
                   ? 'bg-indigo-500/15 text-[var(--text-primary)]'
                   : 'border border-[var(--border-hairline)] text-[var(--text-secondary)]'
               }`}
             >
-              {m.content}
+              {m.attachedNames && m.attachedNames.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {m.attachedNames.map((n) => (
+                    <span key={n} className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">
+                      @{n}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {m.imagePreviews && m.imagePreviews.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {m.imagePreviews.map((src, idx) => (
+                    <img
+                      key={idx}
+                      src={src}
+                      alt="Captura"
+                      className="max-h-24 rounded border border-white/15 object-cover"
+                    />
+                  ))}
+                </div>
+              )}
+              <div>{m.content}</div>
             </div>
           ))
         )}
       </div>
 
-      {/* Input */}
-      <div className="border-t p-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+      {/* File Context Selector Popover */}
+      {filePickerOpen && (
         <div
-          className="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5"
+          className="max-h-44 overflow-y-auto border-t p-2 text-xs"
+          style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
+        >
+          <div className="mb-1 flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
+            <span>Adjuntar archivos del proyecto ({attachedPaths.length}/6)</span>
+            <button onClick={() => setFilePickerOpen(false)}>Cerrar</button>
+          </div>
+          {allProjectFiles.slice(0, 40).map((fp) => {
+            const selected = attachedPaths.includes(fp);
+            const rel = workspaceRoot && !workspaceRoot.startsWith('virtual://')
+              ? fp.replace(workspaceRoot, '').replace(/^[/\\]/, '')
+              : fp;
+            return (
+              <button
+                key={fp}
+                onClick={() => toggleAttachFile(fp)}
+                className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-[11px] ${
+                  selected ? 'bg-indigo-500/20 text-indigo-300' : 'text-[var(--text-secondary)] hover:bg-white/[0.04]'
+                }`}
+              >
+                <span className="truncate">{rel}</span>
+                {selected && <Check className="h-3 w-3 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Composer with Attachments & Screenshots */}
+      <div className="space-y-2 border-t p-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+        {(images.length > 0 || attachedPaths.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {attachedPaths.map((p) => (
+              <span
+                key={p}
+                className="flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300"
+              >
+                {p.split(/[/\\]/).pop()}
+                <button onClick={() => toggleAttachFile(p)}>
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ))}
+            {images.map((img) => (
+              <div key={img.id} className="relative">
+                <img
+                  src={img.previewUrl}
+                  alt={img.name}
+                  className="h-10 w-10 rounded border border-white/15 object-cover"
+                />
+                <button
+                  onClick={() => setImages((prev) => prev.filter((x) => x.id !== img.id))}
+                  className="absolute -right-1 -top-1 rounded-full bg-black/80 p-0.5 text-white"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div
+          className="flex items-center gap-1 rounded-md border px-2 py-1.5"
           style={{
             backgroundColor: 'var(--bg-canvas)',
             borderColor: 'var(--border-hairline)',
           }}
         >
+          <label
+            className="cursor-pointer rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            title="Adjuntar captura o imagen"
+          >
+            <ImagePlus className="h-3.5 w-3.5" />
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={handleImageInput}
+              className="hidden"
+            />
+          </label>
+
+          {workspaceRoot && (
+            <button
+              onClick={() => setFilePickerOpen((v) => !v)}
+              className={`rounded p-1 hover:text-[var(--text-primary)] ${
+                filePickerOpen || attachedPaths.length > 0 ? 'text-indigo-400' : 'text-[var(--text-muted)]'
+              }`}
+              title="Adjuntar archivos del proyecto"
+            >
+              <Paperclip className="h-3.5 w-3.5" />
+            </button>
+          )}
+
           <input
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void handleSend();
             }}
-            placeholder="Pide un cambio o pregunta..."
-            className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+            placeholder="Pregunta, @archivo o pega captura (Ctrl+V)..."
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
           />
+
           {busy ? (
             <button
               onClick={() => abortRef.current?.abort()}

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import {
+  ArrowDownCircle,
   BookOpen,
   Code2,
   Copy,
@@ -29,11 +30,13 @@ export function TitleBar() {
     workspaceActiveFile,
     workspaceFileContents,
     workspaceSavedContents,
+    updateAvailable,
+    updateDownloading,
     setView,
-    setLearnSubView,
     setCommandPaletteOpen,
     setGitCloneOpen,
     toggleEditorRightPanel,
+    installAppUpdate,
     runCurrentMissionCode,
     runCurrentMissionTests,
     runCurrentWorkspaceFile,
@@ -81,6 +84,20 @@ export function TitleBar() {
     await getCurrentWindow().close();
   };
 
+  const handleDragMouseDown = async (e: MouseEvent<HTMLElement>) => {
+    if (!isTauriEnvironment() || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, a, [data-no-drag="true"]')) {
+      return;
+    }
+    if (e.detail === 2) {
+      await handleToggleMaximize();
+      return;
+    }
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().startDragging();
+  };
+
   const mission = getActiveMission();
   const folderName = workspaceRoot ? workspaceRoot.split(/[/\\]/).pop() : null;
   const activeFileName = workspaceActiveFile
@@ -94,15 +111,20 @@ export function TitleBar() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-9 shrink-0 items-center justify-between border-b pl-3 pr-0"
+      onMouseDown={(e) => void handleDragMouseDown(e)}
+      className="flex h-9 shrink-0 select-none items-center justify-between border-b pl-3 pr-0"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-hairline)',
       }}
     >
-      {/* Left: Brand Mark + Breadcrumb */}
-      <div data-tauri-drag-region className="flex min-w-0 items-center gap-2.5">
-        <div className="flex items-center gap-2">
+      {/* Left: Brand Mark (opens Landing) + Mode Switcher + Breadcrumb */}
+      <div className="flex min-w-0 items-center gap-2.5">
+        <button
+          onClick={() => setView('landing')}
+          className="flex items-center gap-2 rounded px-1 py-0.5 transition hover:bg-white/[0.06]"
+          title="Ver Landing Open Source de ZynkIDE"
+        >
           <svg
             width="16"
             height="16"
@@ -131,9 +153,8 @@ export function TitleBar() {
           <span className="text-xs font-semibold tracking-tight text-[var(--text-primary)]">
             ZynkIDE
           </span>
-        </div>
+        </button>
 
-        {/* Mode Pill Switcher: IDE principal vs Apartado Aprender & Social */}
         <div
           className="ml-1 hidden items-center gap-0.5 rounded-md border p-0.5 text-[11px] sm:flex"
           style={{
@@ -176,31 +197,23 @@ export function TitleBar() {
           </button>
         </div>
 
-        <span className="truncate text-[11px] text-[var(--text-muted)]">
-          {view === 'extensions' && 'Temas, Skills & MCP'}
-          {view === 'social' && 'Comunidad & Collab'}
+        <span className="pointer-events-none truncate text-[11px] text-[var(--text-muted)]">
+          {view === 'landing' && 'Open Source Showcase'}
+          {view === 'extensions' && 'Extensiones & Marketplace'}
+          {view === 'social' && 'Comunidad Dev'}
           {view === 'learn' &&
-            (learnSubView === 'studio' ? (
-              <button
-                onClick={() => setLearnSubView('overview')}
-                className="hover:text-[var(--text-primary)]"
-              >
-                Aprender / {mission.title}
-              </button>
-            ) : (
-              'Rutas interactivas'
-            ))}
+            (learnSubView === 'studio' ? `Aprender / ${mission.title}` : 'Rutas interactivas')}
           {view === 'editor' &&
             (folderName
               ? `${folderName}${activeFileName ? ` / ${activeFileName}` : ''}`
-              : 'Sin proyecto abierto')}
+              : 'Sin proyecto')}
         </span>
       </div>
 
-      {/* Center: Sleek Command Search Trigger */}
+      {/* Center: Command Search Trigger */}
       <button
         onClick={() => setCommandPaletteOpen(true)}
-        className="hidden h-6 w-72 items-center justify-between rounded-md border px-2.5 text-[11px] text-[var(--text-muted)] transition hover:border-indigo-500/40 hover:text-[var(--text-secondary)] lg:flex"
+        className="hidden h-6 w-64 items-center justify-between rounded-md border px-2.5 text-[11px] text-[var(--text-muted)] transition hover:border-indigo-500/40 hover:text-[var(--text-secondary)] lg:flex"
         style={{
           backgroundColor: 'var(--bg-canvas)',
           borderColor: 'var(--border-hairline)',
@@ -213,8 +226,20 @@ export function TitleBar() {
         <kbd className="font-mono text-[10px] opacity-75">Ctrl+K</kbd>
       </button>
 
-      {/* Right: Contextual Actions + Native-style Window Controls */}
+      {/* Right: Contextual Actions + Updater Badge + Window Controls */}
       <div className="flex h-full items-center">
+        {updateAvailable && (
+          <button
+            onClick={() => void installAppUpdate()}
+            disabled={updateDownloading}
+            className="mr-2 flex h-6 items-center gap-1 rounded bg-emerald-600/90 px-2 text-[10.5px] font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
+            title={`Actualizar a v${updateAvailable.version} y reiniciar`}
+          >
+            <ArrowDownCircle className="h-3 w-3" />
+            {updateDownloading ? 'Instalando...' : `v${updateAvailable.version}`}
+          </button>
+        )}
+
         {view === 'editor' && (
           <div className="mr-2 flex items-center gap-1">
             <button
@@ -298,34 +323,32 @@ export function TitleBar() {
           </div>
         )}
 
-        {/* Custom Window Controls */}
-        <div className="flex h-full items-center border-l" style={{ borderColor: 'var(--border-hairline)' }}>
-          <button
-            onClick={() => void handleMinimize()}
-            className="flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-            aria-label="Minimizar"
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={() => void handleToggleMaximize()}
-            className="flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-            aria-label="Maximizar"
-          >
-            {maximized ? (
-              <Copy className="h-3 w-3" />
-            ) : (
-              <Square className="h-3 w-3" />
-            )}
-          </button>
-          <button
-            onClick={() => void handleClose()}
-            className="flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-red-500/80 hover:text-white"
-            aria-label="Cerrar"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        {/* Custom Window Controls (shown on Desktop or compact) */}
+        {isTauriEnvironment() && (
+          <div className="flex h-full items-center border-l" style={{ borderColor: 'var(--border-hairline)' }}>
+            <button
+              onClick={() => void handleMinimize()}
+              className="flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+              aria-label="Minimizar"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => void handleToggleMaximize()}
+              className="flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+              aria-label="Maximizar"
+            >
+              {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+            </button>
+            <button
+              onClick={() => void handleClose()}
+              className="flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-red-500/80 hover:text-white"
+              aria-label="Cerrar"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

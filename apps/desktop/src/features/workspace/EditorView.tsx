@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import type { LspSymbolInfo, WorkspaceTreeEntry } from '@zynkide/shared';
 import {
   ArrowDownToLine,
@@ -37,6 +37,7 @@ import { isTauriEnvironment, lspDocumentSymbols } from '../../core/bridge';
 import { createYjsCollabSession, type YjsCollabSession } from '../../core/apiClient';
 import { languageFromFilename } from '../../core/monacoSetup';
 import { useZynkStore } from '../../core/store';
+import { CONTEXT_ICONS, type ContextMenuItem } from '../../components/ContextMenu';
 import { FileIcon } from '../../components/FileIcon';
 import { ZynkDiffViewer, ZynkMonacoEditor } from '../../components/ZynkMonacoEditor';
 import { NewProjectModal } from '../../components/NewProjectModal';
@@ -46,14 +47,165 @@ import { HttpClientBanner } from './HttpClientBanner';
 import { LivePreviewPane } from './LivePreviewPane';
 import { TimeMachineModal } from './TimeMachineModal';
 
-function TreeItem({ entry, depth }: { entry: WorkspaceTreeEntry; depth: number }) {
-  const { workspaceActiveFile, openWorkspaceFile, openInSplit, deleteWorkspaceItem } = useZynkStore();
+function relPathFromAbs(rootPath: string, targetPath: string): string {
+  if (rootPath.startsWith('virtual://')) {
+    return targetPath.replace(/^\/+/, '');
+  }
+  const normRoot = rootPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normTarget = targetPath.replace(/\\/g, '/');
+  if (normTarget.startsWith(`${normRoot}/`)) {
+    return normTarget.slice(normRoot.length + 1);
+  }
+  return normTarget.replace(/^\/+/, '');
+}
+
+interface TreeRowCallbacks {
+  workspaceRoot: string;
+  createTarget: { dirPath: string; relPrefix: string; mode: 'file' | 'dir' } | null;
+  newItemName: string;
+  setNewItemName: (v: string) => void;
+  onStartCreate: (dirPath: string, relPrefix: string, mode: 'file' | 'dir') => void;
+  onConfirmCreate: () => void;
+  onCancelCreate: () => void;
+  renamingPath: string | null;
+  renameDraft: string;
+  setRenameDraft: (v: string) => void;
+  onConfirmRename: () => void;
+  onCancelRename: () => void;
+  onOpenMenu: (x: number, y: number, items: ContextMenuItem[]) => void;
+  onStartRename: (path: string, currentName: string) => void;
+}
+
+function TreeItem({
+  entry,
+  depth,
+  cb,
+}: {
+  entry: WorkspaceTreeEntry;
+  depth: number;
+  cb: TreeRowCallbacks;
+}) {
+  const { workspaceActiveFile, openWorkspaceFile, openInSplit, deleteWorkspaceItem, pushToast } =
+    useZynkStore();
   const [expanded, setExpanded] = useState(depth < 1);
+  const relPath = relPathFromAbs(cb.workspaceRoot, entry.path);
+  const isCreatingHere = entry.isDir && cb.createTarget?.dirPath === entry.path;
+  const isRenaming = cb.renamingPath === entry.path;
+
+  const handleContext = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (entry.isDir) {
+      cb.onOpenMenu(e.clientX, e.clientY, [
+        {
+          id: 'new-file-here',
+          label: 'Nuevo archivo aquí',
+          icon: CONTEXT_ICONS.FilePlus,
+          onClick: () => {
+            setExpanded(true);
+            cb.onStartCreate(entry.path, relPath, 'file');
+          },
+        },
+        {
+          id: 'new-dir-here',
+          label: 'Nueva carpeta aquí',
+          icon: CONTEXT_ICONS.FolderPlus,
+          onClick: () => {
+            setExpanded(true);
+            cb.onStartCreate(entry.path, relPath, 'dir');
+          },
+        },
+        {
+          id: 'rename-dir',
+          label: 'Renombrar',
+          icon: CONTEXT_ICONS.Edit3,
+          onClick: () => cb.onStartRename(entry.path, entry.name),
+        },
+        {
+          id: 'copy-path',
+          label: 'Copiar ruta relativa',
+          icon: CONTEXT_ICONS.Copy,
+          onClick: () => {
+            navigator.clipboard?.writeText(relPath).catch(() => {});
+            pushToast('info', `Ruta copiada: ${relPath}`);
+          },
+        },
+        {
+          id: 'del-dir',
+          label: 'Eliminar carpeta',
+          danger: true,
+          icon: CONTEXT_ICONS.Trash2,
+          onClick: () => void deleteWorkspaceItem(entry.path),
+        },
+      ]);
+      return;
+    }
+
+    cb.onOpenMenu(e.clientX, e.clientY, [
+      {
+        id: 'open-file',
+        label: 'Abrir archivo',
+        icon: CONTEXT_ICONS.FilePlus,
+        onClick: () => void openWorkspaceFile(entry.path),
+      },
+      {
+        id: 'split-file',
+        label: 'Abrir al lado (Split)',
+        icon: CONTEXT_ICONS.Columns2,
+        onClick: () => void openInSplit(entry.path),
+      },
+      {
+        id: 'rename-file',
+        label: 'Renombrar',
+        icon: CONTEXT_ICONS.Edit3,
+        onClick: () => cb.onStartRename(entry.path, entry.name),
+      },
+      {
+        id: 'copy-path',
+        label: 'Copiar ruta relativa',
+        icon: CONTEXT_ICONS.Copy,
+        onClick: () => {
+          navigator.clipboard?.writeText(relPath).catch(() => {});
+          pushToast('info', `Ruta copiada: ${relPath}`);
+        },
+      },
+      {
+        id: 'del-file',
+        label: 'Eliminar archivo',
+        danger: true,
+        icon: CONTEXT_ICONS.Trash2,
+        onClick: () => void deleteWorkspaceItem(entry.path),
+      },
+    ]);
+  };
+
+  if (isRenaming) {
+    return (
+      <div style={{ paddingLeft: `${12 + depth * 12}px` }} className="pr-2 py-0.5">
+        <input
+          autoFocus
+          value={cb.renameDraft}
+          onChange={(e) => cb.setRenameDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') cb.onConfirmRename();
+            if (e.key === 'Escape') cb.onCancelRename();
+          }}
+          onBlur={cb.onCancelRename}
+          className="w-full rounded border px-1.5 py-0.5 font-mono text-xs outline-none"
+          style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+        />
+      </div>
+    );
+  }
 
   if (entry.isDir) {
     return (
       <div>
-        <div className="group flex items-center pr-1 hover:bg-white/[0.04]">
+        <div
+          onContextMenu={handleContext}
+          className="group flex items-center pr-1 hover:bg-white/[0.04]"
+        >
           <button
             onClick={() => setExpanded((v) => !v)}
             style={{ paddingLeft: `${8 + depth * 12}px` }}
@@ -68,6 +220,28 @@ function TreeItem({ entry, depth }: { entry: WorkspaceTreeEntry; depth: number }
             <span className="truncate">{entry.name}</span>
           </button>
           <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded(true);
+              cb.onStartCreate(entry.path, relPath, 'file');
+            }}
+            className="rounded p-0.5 text-[var(--text-muted)] opacity-0 hover:text-[var(--text-primary)] group-hover:opacity-100"
+            title={`Nuevo archivo en ${entry.name}`}
+          >
+            <FilePlus className="h-3 w-3" />
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded(true);
+              cb.onStartCreate(entry.path, relPath, 'dir');
+            }}
+            className="rounded p-0.5 text-[var(--text-muted)] opacity-0 hover:text-[var(--text-primary)] group-hover:opacity-100"
+            title={`Nueva carpeta en ${entry.name}`}
+          >
+            <FolderPlus className="h-3 w-3" />
+          </button>
+          <button
             onClick={() => void deleteWorkspaceItem(entry.path)}
             className="rounded p-0.5 text-[var(--text-muted)] opacity-0 hover:text-red-400 group-hover:opacity-100"
             title="Eliminar carpeta"
@@ -75,10 +249,33 @@ function TreeItem({ entry, depth }: { entry: WorkspaceTreeEntry; depth: number }
             <Trash2 className="h-3 w-3" />
           </button>
         </div>
-        {expanded &&
-          entry.children.map((child) => (
-            <TreeItem key={child.path} entry={child} depth={depth + 1} />
-          ))}
+
+        {(expanded || isCreatingHere) && (
+          <div>
+            {isCreatingHere && cb.createTarget && (
+              <div style={{ paddingLeft: `${22 + depth * 12}px` }} className="pr-2 py-1">
+                <input
+                  autoFocus
+                  value={cb.newItemName}
+                  onChange={(e) => cb.setNewItemName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') cb.onConfirmCreate();
+                    if (e.key === 'Escape') cb.onCancelCreate();
+                  }}
+                  placeholder={cb.createTarget.mode === 'dir' ? 'nueva-carpeta...' : 'archivo.ts'}
+                  className="w-full rounded border px-1.5 py-0.5 font-mono text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--accent)',
+                  }}
+                />
+              </div>
+            )}
+            {entry.children.map((child) => (
+              <TreeItem key={child.path} entry={child} depth={depth + 1} cb={cb} />
+            ))}
+          </div>
+        )}
       </div>
     );
   }
@@ -87,6 +284,7 @@ function TreeItem({ entry, depth }: { entry: WorkspaceTreeEntry; depth: number }
 
   return (
     <div
+      onContextMenu={handleContext}
       className={`group flex items-center pr-1 transition ${
         active ? 'bg-indigo-500/15' : 'hover:bg-white/[0.04]'
       }`}
@@ -119,7 +317,11 @@ function TreeItem({ entry, depth }: { entry: WorkspaceTreeEntry; depth: number }
   );
 }
 
-export function EditorView() {
+export function EditorView({
+  onOpenContextMenu,
+}: {
+  onOpenContextMenu?: (x: number, y: number, items: ContextMenuItem[]) => void;
+}) {
   const {
     ideSidebarTab,
     leftPanelOpen,
@@ -138,6 +340,8 @@ export function EditorView() {
     gitSummary,
     gitBranches,
     gitDiffPreview,
+    gitIdentity,
+    githubUser,
     processRunning,
     editorRightOpen,
     pureCodeMode,
@@ -154,15 +358,18 @@ export function EditorView() {
     setTimeMachineOpen,
     setLivePreviewOpen,
     setWorkspaceCollabRoomId,
+    setSettingsOpen,
     openLocalFolder,
     openDemoWorkspace,
     closeWorkspace,
     removeRecentWorkspace,
     refreshWorkspaceTree,
     createWorkspaceItem,
+    renameWorkspaceItem,
     setWorkspaceActiveFile,
     setWorkspaceSplitFile,
     closeWorkspaceTab,
+    openInSplit,
     updateWorkspaceFileContent,
     runWorkspaceSearch,
     openSearchMatch,
@@ -181,8 +388,14 @@ export function EditorView() {
     pushToast,
   } = useZynkStore();
 
-  const [newItemMode, setNewItemMode] = useState<'file' | 'dir' | null>(null);
+  const [createTarget, setCreateTarget] = useState<{
+    dirPath: string;
+    relPrefix: string;
+    mode: 'file' | 'dir';
+  } | null>(null);
   const [newItemName, setNewItemName] = useState('');
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [commitMsg, setCommitMsg] = useState('chore: update from ZynkIDE');
   const [newBranchName, setNewBranchName] = useState('');
@@ -212,11 +425,30 @@ export function EditorView() {
     };
   }, [workspaceCollabRoomId, workspaceActiveFile, serverUrl, currentUser?.username]);
 
-  const handleCreateEntry = async () => {
-    if (!newItemName.trim() || !newItemMode) return;
-    await createWorkspaceItem(newItemName, newItemMode === 'dir');
+  const handleConfirmCreate = async () => {
+    if (!createTarget || !newItemName.trim()) {
+      setCreateTarget(null);
+      return;
+    }
+    const rawName = newItemName.trim().replace(/^[/\\]+/, '');
+    const combinedRel = createTarget.relPrefix ? `${createTarget.relPrefix}/${rawName}` : rawName;
+    await createWorkspaceItem(combinedRel, createTarget.mode === 'dir');
     setNewItemName('');
-    setNewItemMode(null);
+    setCreateTarget(null);
+  };
+
+  const handleConfirmRename = async () => {
+    if (!renamingPath || !renameDraft.trim() || !workspaceRoot) {
+      setRenamingPath(null);
+      return;
+    }
+    const oldRel = relPathFromAbs(workspaceRoot, renamingPath);
+    const parentRel = oldRel.includes('/') ? oldRel.slice(0, oldRel.lastIndexOf('/')) : '';
+    const nextRel = parentRel ? `${parentRel}/${renameDraft.trim()}` : renameDraft.trim();
+    setRenamingPath(null);
+    if (nextRel !== oldRel) {
+      await renameWorkspaceItem(renamingPath, nextRel);
+    }
   };
 
   const handleLoadSymbols = async () => {
@@ -228,7 +460,6 @@ export function EditorView() {
     const lang = languageFromFilename(workspaceActiveFile);
     const matchedLsp = lspServers.find((s) => s.available && s.id === lang);
     if (!matchedLsp) {
-      // Lightweight fallback symbol scan if native LSP binary isn't installed
       const regex = /(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const)\s+([A-Za-z0-9_]+)/g;
       const lines = activeCode.split(/\r?\n/);
       const quick: LspSymbolInfo[] = [];
@@ -271,7 +502,7 @@ export function EditorView() {
                 ZynkIDE
               </h1>
               <p className="max-w-lg text-xs leading-relaxed text-[var(--text-secondary)]">
-                Editor minimalista con iconos inteligentes, Quick Open (`Ctrl+P`), Split View, terminal PTY interactiva, clonador GitHub, Time Machine, extensiones propias `zynk.*` y agente IA ocultable (`Ctrl+I`).
+                Editor minimalista Open Source con iconos inteligentes, `Ctrl+P`, Split View, terminal PTY en la carpeta exacta del proyecto, clonador GitHub, Time Machine y Agente IA multimodal.
               </p>
             </div>
 
@@ -370,7 +601,6 @@ export function EditorView() {
               )}
             </div>
 
-            {/* Quick CTA to integrated Learning module */}
             <div
               className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs"
               style={{
@@ -410,6 +640,38 @@ export function EditorView() {
   const isHttpFile = Boolean(workspaceActiveFile?.toLowerCase().endsWith('.http'));
   const splitCode = workspaceSplitFile ? (workspaceFileContents[workspaceSplitFile] ?? '') : '';
 
+  // Keep Diff viewer live-synced with current workspace buffer
+  const liveDiffModified = gitDiffPreview
+    ? ((gitDiffPreview.targetAbsPath && workspaceFileContents[gitDiffPreview.targetAbsPath]) ??
+        gitDiffPreview.current)
+    : '';
+
+  const treeCallbacks: TreeRowCallbacks = {
+    workspaceRoot,
+    createTarget,
+    newItemName,
+    setNewItemName,
+    onStartCreate: (dirPath, relPrefix, mode) => {
+      setNewItemName('');
+      setCreateTarget({ dirPath, relPrefix, mode });
+    },
+    onConfirmCreate: () => void handleConfirmCreate(),
+    onCancelCreate: () => {
+      setCreateTarget(null);
+      setNewItemName('');
+    },
+    renamingPath,
+    renameDraft,
+    setRenameDraft,
+    onConfirmRename: () => void handleConfirmRename(),
+    onCancelRename: () => setRenamingPath(null),
+    onOpenMenu: (x, y, items) => onOpenContextMenu?.(x, y, items),
+    onStartRename: (path, currentName) => {
+      setRenamingPath(path);
+      setRenameDraft(currentName);
+    },
+  };
+
   return (
     <>
       <div className="flex h-full min-h-0 flex-1 overflow-hidden">
@@ -423,7 +685,6 @@ export function EditorView() {
             }}
           >
             <div className="flex min-h-0 flex-1 flex-col">
-              {/* Sidebar Tab Strip */}
               <div
                 className="flex h-9 shrink-0 items-center justify-between border-b px-2 text-[11px]"
                 style={{ borderColor: 'var(--border-hairline)' }}
@@ -468,48 +729,96 @@ export function EditorView() {
                       {folderName}
                     </span>
                     <div className="flex items-center gap-0.5 text-[var(--text-muted)]">
-                      <button onClick={() => setNewItemMode('file')} className="rounded p-1 hover:text-[var(--text-primary)]" title="Nuevo archivo">
+                      <button
+                        onClick={() => {
+                          setNewItemName('');
+                          setCreateTarget({ dirPath: '', relPrefix: '', mode: 'file' });
+                        }}
+                        className="rounded p-1 hover:text-[var(--text-primary)]"
+                        title="Nuevo archivo en la raíz"
+                      >
                         <FilePlus className="h-3.5 w-3.5" />
                       </button>
-                      <button onClick={() => setNewItemMode('dir')} className="rounded p-1 hover:text-[var(--text-primary)]" title="Nueva carpeta">
+                      <button
+                        onClick={() => {
+                          setNewItemName('');
+                          setCreateTarget({ dirPath: '', relPrefix: '', mode: 'dir' });
+                        }}
+                        className="rounded p-1 hover:text-[var(--text-primary)]"
+                        title="Nueva carpeta en la raíz"
+                      >
                         <FolderPlus className="h-3.5 w-3.5" />
                       </button>
-                      <button onClick={() => setQuickOpenOpen(true)} className="rounded p-1 hover:text-[var(--text-primary)]" title="Ir al archivo (Ctrl+P)">
+                      <button
+                        onClick={() => setQuickOpenOpen(true)}
+                        className="rounded p-1 hover:text-[var(--text-primary)]"
+                        title="Ir al archivo (Ctrl+P)"
+                      >
                         <FileSearch className="h-3.5 w-3.5" />
                       </button>
-                      <button onClick={() => void refreshWorkspaceTree()} className="rounded p-1 hover:text-[var(--text-primary)]" title="Actualizar">
+                      <button
+                        onClick={() => void refreshWorkspaceTree()}
+                        className="rounded p-1 hover:text-[var(--text-primary)]"
+                        title="Actualizar"
+                      >
                         <RefreshCw className="h-3 w-3" />
                       </button>
                     </div>
                   </div>
 
-                  {newItemMode && (
+                  {createTarget?.dirPath === '' && (
                     <div className="border-b p-2" style={{ borderColor: 'var(--border-hairline)' }}>
                       <input
                         autoFocus
                         value={newItemName}
                         onChange={(e) => setNewItemName(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleCreateEntry();
-                          if (e.key === 'Escape') setNewItemMode(null);
+                          if (e.key === 'Enter') void handleConfirmCreate();
+                          if (e.key === 'Escape') setCreateTarget(null);
                         }}
-                        placeholder={newItemMode === 'dir' ? 'Nombre carpeta...' : 'ej. src/app.ts'}
+                        placeholder={createTarget.mode === 'dir' ? 'Nombre carpeta...' : 'archivo.ts'}
                         className="w-full rounded border px-2 py-1 font-mono text-xs outline-none"
                         style={{
                           backgroundColor: 'var(--bg-canvas)',
-                          borderColor: 'var(--border-hairline)',
+                          borderColor: 'var(--accent)',
                         }}
                       />
                     </div>
                   )}
 
-                  <div className="flex-1 overflow-y-auto py-1.5">
+                  <div
+                    onContextMenu={(e) => {
+                      if (e.target === e.currentTarget) {
+                        e.preventDefault();
+                        onOpenContextMenu?.(e.clientX, e.clientY, [
+                          {
+                            id: 'root-new-file',
+                            label: 'Nuevo archivo en raíz',
+                            icon: CONTEXT_ICONS.FilePlus,
+                            onClick: () => {
+                              setNewItemName('');
+                              setCreateTarget({ dirPath: '', relPrefix: '', mode: 'file' });
+                            },
+                          },
+                          {
+                            id: 'root-new-dir',
+                            label: 'Nueva carpeta en raíz',
+                            icon: CONTEXT_ICONS.FolderPlus,
+                            onClick: () => {
+                              setNewItemName('');
+                              setCreateTarget({ dirPath: '', relPrefix: '', mode: 'dir' });
+                            },
+                          },
+                        ]);
+                      }
+                    }}
+                    className="flex-1 overflow-y-auto py-1.5"
+                  >
                     {workspaceTree.map((entry) => (
-                      <TreeItem key={entry.path} entry={entry} depth={0} />
+                      <TreeItem key={entry.path} entry={entry} depth={0} cb={treeCallbacks} />
                     ))}
                   </div>
 
-                  {/* Detected NPM / Cargo Scripts */}
                   {workspaceScripts.length > 0 && (
                     <div
                       className="border-t px-2.5 py-2"
@@ -605,7 +914,7 @@ export function EditorView() {
                           <select
                             value={gitBranches.current}
                             onChange={(e) => void checkoutGitBranch(e.target.value, false)}
-                            className="max-w-[110px] truncate bg-transparent font-mono text-[11px] outline-none"
+                            className="max-w-[105px] truncate bg-transparent font-mono text-[11px] outline-none"
                           >
                             {gitBranches.branches.map((b) => (
                               <option key={b} value={b} className="bg-[#0e1015] text-[#f3f4f6]">
@@ -649,6 +958,27 @@ export function EditorView() {
                         </button>
                       </div>
                     </div>
+
+                    {(!gitIdentity.name || !githubUser) && (
+                      <button
+                        onClick={() => setSettingsOpen(true)}
+                        className="flex w-full items-center justify-between rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-1 text-[10.5px] text-indigo-300 hover:bg-indigo-500/15"
+                      >
+                        <span>
+                          {githubUser
+                            ? `GitHub: @${githubUser.login} (falta email Git)`
+                            : 'Conectar GitHub / Identidad Git'}
+                        </span>
+                        <span>Configurar</span>
+                      </button>
+                    )}
+
+                    {githubUser && gitIdentity.name && (
+                      <div className="flex items-center justify-between font-mono text-[10px] text-[var(--text-muted)]">
+                        <span className="truncate">GitHub: @{githubUser.login}</span>
+                        <span className="text-emerald-400">Listo</span>
+                      </div>
+                    )}
 
                     {branchCreatorOpen && (
                       <div className="flex gap-1">
@@ -707,10 +1037,13 @@ export function EditorView() {
                           const status = rawStatus.trim() || 'M';
                           const relPath = line.slice(3).trim();
                           const isStaged = rawStatus[0] !== ' ' && rawStatus[0] !== '?';
+                          const activeDiff = gitDiffPreview?.filePath === relPath.replace(/\\/g, '/');
                           return (
                             <div
                               key={line}
-                              className="group flex items-center justify-between gap-1 rounded px-2 py-1 text-left font-mono text-[11px] transition hover:bg-white/[0.05]"
+                              className={`group flex items-center justify-between gap-1 rounded px-2 py-1 text-left font-mono text-[11px] transition ${
+                                activeDiff ? 'bg-indigo-500/15' : 'hover:bg-white/[0.05]'
+                              }`}
                             >
                               <button
                                 onClick={() => void openGitDiff(relPath)}
@@ -790,6 +1123,24 @@ export function EditorView() {
                   <div
                     key={filePath}
                     onClick={() => setWorkspaceActiveFile(filePath)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenContextMenu?.(e.clientX, e.clientY, [
+                        {
+                          id: 'tab-split',
+                          label: 'Abrir al lado (Split)',
+                          icon: CONTEXT_ICONS.Columns2,
+                          onClick: () => void openInSplit(filePath),
+                        },
+                        {
+                          id: 'tab-close',
+                          label: 'Cerrar pestaña',
+                          icon: CONTEXT_ICONS.Trash2,
+                          onClick: () => closeWorkspaceTab(filePath),
+                        },
+                      ]);
+                    }}
                     className={`group flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 font-mono text-[11.5px] transition ${
                       active
                         ? 'bg-white/[0.07] text-[var(--text-primary)]'
@@ -836,9 +1187,7 @@ export function EditorView() {
                   </button>
                   <button
                     onClick={() =>
-                      setWorkspaceSplitFile(
-                        workspaceSplitFile ? null : workspaceActiveFile
-                      )
+                      setWorkspaceSplitFile(workspaceSplitFile ? null : workspaceActiveFile)
                     }
                     className={`rounded p-1 transition hover:text-[var(--text-primary)] ${
                       workspaceSplitFile ? 'text-indigo-400' : 'text-[var(--text-muted)]'
@@ -942,7 +1291,7 @@ export function EditorView() {
               </div>
             )}
 
-            {/* Live Share Yjs Popover */}
+            {/* Live Share Popover */}
             {liveSharePopover && (
               <div
                 className="absolute right-12 top-10 z-30 w-64 space-y-2.5 rounded-md border p-3 text-xs shadow-xl"
@@ -956,7 +1305,7 @@ export function EditorView() {
                 </div>
                 {workspaceCollabRoomId ? (
                   <div className="space-y-2">
-                    <div className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 font-mono text-[11px] text-emerald-300">
+                    <div className="selectable-text rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 font-mono text-[11px] text-emerald-300">
                       Sala activa: {workspaceCollabRoomId}
                     </div>
                     <button
@@ -1004,16 +1353,15 @@ export function EditorView() {
             )}
           </div>
 
-          {workspaceActiveFile && isHttpFile && <HttpClientBanner content={activeCode} />}
+          {!gitDiffPreview && workspaceActiveFile && isHttpFile && <HttpClientBanner content={activeCode} />}
 
           <div className="flex min-h-0 flex-1 overflow-hidden">
-            {/* Primary Editor / Diff Pane */}
             <div className="min-w-0 flex-1 overflow-hidden">
               {gitDiffPreview ? (
                 <ZynkDiffViewer
                   filename={gitDiffPreview.filePath}
                   original={gitDiffPreview.original}
-                  modified={gitDiffPreview.current}
+                  modified={liveDiffModified}
                 />
               ) : workspaceActiveFile ? (
                 <ZynkMonacoEditor
@@ -1036,7 +1384,6 @@ export function EditorView() {
               )}
             </div>
 
-            {/* Optional Side-by-Side Split Editor Pane */}
             {workspaceSplitFile && (
               <div
                 className="flex min-w-0 flex-1 flex-col border-l"

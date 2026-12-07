@@ -1,7 +1,15 @@
-import { useState } from 'react';
-import { CheckCircle2, Server, Sparkles, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  ArrowDownCircle,
+  CheckCircle2,
+  Cloud,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import type { AiTutorConfig } from '@zynkide/shared';
+import { GitHubIcon } from './GitHubIcon';
 import { checkServerHealth } from '../core/apiClient';
+import { isTauriEnvironment } from '../core/bridge';
 import { useZynkStore } from '../core/store';
 
 export function SettingsModal() {
@@ -11,30 +19,47 @@ export function SettingsModal() {
     aiConfig,
     iconStyle,
     pureCodeMode,
+    gitIdentity,
+    githubUser,
     appInfo,
+    updateAvailable,
+    updateDownloading,
     setSettingsOpen,
     setIconStyle,
     setPureCodeMode,
-    saveServerUrl,
     saveAiConfig,
+    saveGitIdentity,
+    connectGithubPat,
+    disconnectGithubPat,
+    checkForAppUpdates,
+    installAppUpdate,
     pushToast,
   } = useZynkStore();
 
-  const [urlInput, setUrlInput] = useState(serverUrl);
   const [aiForm, setAiForm] = useState<AiTutorConfig>(aiConfig);
+  const [gitName, setGitName] = useState(gitIdentity.name);
+  const [gitEmail, setGitEmail] = useState(gitIdentity.email);
+  const [patInput, setPatInput] = useState('');
+  const [connectingGh, setConnectingGh] = useState(false);
   const [healthText, setHealthText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (settingsOpen) {
+      setAiForm(aiConfig);
+      setGitName(gitIdentity.name);
+      setGitEmail(gitIdentity.email);
+    }
+  }, [settingsOpen, aiConfig, gitIdentity]);
 
   if (!settingsOpen) return null;
 
-  const testHealth = async () => {
-    setHealthText('Probando...');
+  const testCloud = async () => {
+    setHealthText('Comprobando...');
     try {
-      const res = await checkServerHealth(urlInput);
-      setHealthText(`OK · ${res.service} (db: ${res.db})`);
-      pushToast('success', 'Servidor conectado correctamente');
+      const res = await checkServerHealth(serverUrl);
+      setHealthText(`OK · Zynk Cloud (${res.db})`);
     } catch (err) {
       setHealthText(err instanceof Error ? err.message : String(err));
-      pushToast('error', 'No se pudo conectar con el servidor');
     }
   };
 
@@ -54,9 +79,24 @@ export function SettingsModal() {
     }));
   };
 
+  const handleConnectGithub = async () => {
+    if (!patInput.trim() || connectingGh) return;
+    setConnectingGh(true);
+    try {
+      await connectGithubPat(patInput.trim());
+      setPatInput('');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setConnectingGh(false);
+    }
+  };
+
   const handleSave = async () => {
-    await saveServerUrl(urlInput);
     await saveAiConfig(aiForm);
+    if (gitName.trim() && gitEmail.trim() && (gitName !== gitIdentity.name || gitEmail !== gitIdentity.email)) {
+      await saveGitIdentity(gitName, gitEmail).catch(() => {});
+    }
     setSettingsOpen(false);
   };
 
@@ -66,7 +106,7 @@ export function SettingsModal() {
       onClick={() => setSettingsOpen(false)}
     >
       <div
-        className="w-full max-w-md rounded-lg border p-5"
+        className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-lg border p-5"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           borderColor: 'var(--border-hairline)',
@@ -84,61 +124,105 @@ export function SettingsModal() {
         </div>
 
         <div className="space-y-5 text-xs">
-          <div className="space-y-2">
-            <label className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-              <Server className="h-3.5 w-3.5 text-indigo-400" />
-              Servidor Social (apide.zynkapp.es)
-            </label>
-            <div className="flex gap-2">
-              <input
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="https://apide.zynkapp.es"
-                className="flex-1 rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
-                }}
-              />
-              <button
-                onClick={() => void testHealth()}
-                className="rounded-md border px-3 py-1.5 text-xs text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                Probar
-              </button>
-            </div>
-            {healthText && (
-              <div className="flex items-center gap-1.5 font-mono text-[11px] text-emerald-400">
-                <CheckCircle2 className="h-3 w-3" />
-                {healthText}
+          {/* Single Cloud Server Status */}
+          <div className="flex items-center justify-between rounded-md border p-3" style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}>
+            <div className="flex items-center gap-2">
+              <Cloud className="h-4 w-4 text-emerald-400" />
+              <div>
+                <div className="font-medium text-[var(--text-primary)]">Zynk Cloud Oficial</div>
+                <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                  {healthText ?? 'Social, Marketplace y Live Share en un servidor único'}
+                </div>
               </div>
-            )}
+            </div>
+            <button
+              onClick={() => void testCloud()}
+              className="rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              Verificar
+            </button>
           </div>
 
-          <div
-            className="space-y-2.5 border-t pt-4"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
+          {/* GitHub Account + Git Identity */}
+          <div className="space-y-2.5 border-t pt-4" style={{ borderColor: 'var(--border-hairline)' }}>
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                <GitHubIcon className="h-3.5 w-3.5 text-indigo-400" />
+                Cuenta GitHub & Identidad Git (Commits / Push)
+              </span>
+              {githubUser && (
+                <button
+                  onClick={() => void disconnectGithubPat()}
+                  className="text-[11px] text-red-400 hover:underline"
+                >
+                  Desconectar @{githubUser.login}
+                </button>
+              )}
+            </div>
+
+            {githubUser ? (
+              <div className="flex items-center gap-2.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-300">
+                <img src={githubUser.avatarUrl} alt={githubUser.login} className="h-6 w-6 rounded-full" />
+                <span>
+                  GitHub conectado como <strong>@{githubUser.login}</strong> (listo para clonar privados, Pull y Push)
+                </span>
+              </div>
+            ) : (
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={patInput}
+                  onChange={(e) => setPatInput(e.target.value)}
+                  placeholder="GitHub Personal Access Token (ghp_...)"
+                  className="flex-1 rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                />
+                <button
+                  disabled={!patInput.trim() || connectingGh}
+                  onClick={() => void handleConnectGithub()}
+                  className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+                >
+                  {connectingGh ? 'Verificando...' : 'Conectar'}
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                value={gitName}
+                onChange={(e) => setGitName(e.target.value)}
+                placeholder="git user.name (ej. Jordi)"
+                className="rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+              />
+              <input
+                value={gitEmail}
+                onChange={(e) => setGitEmail(e.target.value)}
+                placeholder="git user.email (tu@email.com)"
+                className="rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+              />
+            </div>
+          </div>
+
+          {/* Multi-AI Config */}
+          <div className="space-y-2.5 border-t pt-4" style={{ borderColor: 'var(--border-hairline)' }}>
             <label className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
               <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
-              Motor Multi-IA (Agente + Tutor Socrático)
+              Motor Multi-IA (Multimodal + Tutor)
             </label>
 
             <select
               value={aiForm.provider}
               onChange={(e) => handleProviderChange(e.target.value as AiTutorConfig['provider'])}
               className="w-full rounded-md border px-2.5 py-1.5 text-xs outline-none"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-              }}
+              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
             >
               <option value="none">Desactivado (solo pistas curadas)</option>
               <option value="ollama">Ollama Local (Gratis, offline)</option>
-              <option value="gemini">Google Gemini (API Key)</option>
-              <option value="claude">Anthropic Claude (API Key)</option>
-              <option value="openai_compatible">OpenAI / Groq / OpenRouter / DeepSeek</option>
+              <option value="gemini">Google Gemini (Soporta capturas)</option>
+              <option value="claude">Anthropic Claude (Soporta capturas)</option>
+              <option value="openai_compatible">OpenAI / OpenRouter / Groq</option>
             </select>
 
             {aiForm.provider !== 'none' && (
@@ -149,10 +233,7 @@ export function SettingsModal() {
                     onChange={(e) => setAiForm({ ...aiForm, baseUrl: e.target.value })}
                     placeholder="Base URL"
                     className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-hairline)',
-                    }}
+                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                   />
                 )}
                 <input
@@ -160,10 +241,7 @@ export function SettingsModal() {
                   onChange={(e) => setAiForm({ ...aiForm, model: e.target.value })}
                   placeholder="Modelo (ej. gemini-2.5-flash, claude-3-5-sonnet-latest)"
                   className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                  }}
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                 />
                 {aiForm.provider !== 'ollama' && (
                   <input
@@ -172,20 +250,15 @@ export function SettingsModal() {
                     onChange={(e) => setAiForm({ ...aiForm, apiKey: e.target.value })}
                     placeholder="API Key (guardada en SQLite local)"
                     className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-hairline)',
-                    }}
+                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                   />
                 )}
               </div>
             )}
           </div>
 
-          <div
-            className="grid grid-cols-2 gap-3 border-t pt-4"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
+          {/* Icon Style + Pure Code Mode */}
+          <div className="grid grid-cols-2 gap-3 border-t pt-4" style={{ borderColor: 'var(--border-hairline)' }}>
             <div className="space-y-1.5">
               <label className="text-[11px] font-medium text-[var(--text-secondary)]">
                 Iconos de archivos
@@ -214,12 +287,34 @@ export function SettingsModal() {
             </div>
           </div>
 
+          {/* Auto-Updater */}
           <div
             className="flex items-center justify-between border-t pt-3 font-mono text-[11px] text-[var(--text-muted)]"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <span>Runtime: {appInfo?.runtime ?? 'detectando'}</span>
-            <span>v{appInfo?.version ?? '0.1.0'}</span>
+            <span>
+              {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.1.0'}
+            </span>
+            {isTauriEnvironment() && (
+              updateAvailable ? (
+                <button
+                  disabled={updateDownloading}
+                  onClick={() => void installAppUpdate()}
+                  className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 font-sans text-[11px] font-medium text-white"
+                >
+                  <ArrowDownCircle className="h-3 w-3" />
+                  {updateDownloading ? 'Instalando...' : `Actualizar a v${updateAvailable.version}`}
+                </button>
+              ) : (
+                <button
+                  onClick={() => void checkForAppUpdates(false)}
+                  className="flex items-center gap-1 text-indigo-400 hover:underline"
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  Buscar actualizaciones
+                </button>
+              )
+            )}
           </div>
         </div>
 

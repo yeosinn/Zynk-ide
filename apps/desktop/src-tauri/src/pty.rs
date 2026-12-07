@@ -53,6 +53,11 @@ fn decode_utf8_streaming(pending: &mut Vec<u8>, chunk: &[u8]) -> String {
     }
 }
 
+fn normalize_fs_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed).to_string()
+}
+
 fn default_shell_command() -> CommandBuilder {
     #[cfg(target_os = "windows")]
     {
@@ -114,9 +119,8 @@ pub fn pty_spawn(
 
     let resolved_cwd = cwd
         .as_deref()
-        .map(|p| p.trim())
-        .filter(|p| !p.is_empty() && Path::new(p).is_dir())
-        .map(|p| p.to_string());
+        .map(normalize_fs_path)
+        .filter(|p| !p.is_empty() && Path::new(p).is_dir());
 
     if let Some(ref dir) = resolved_cwd {
         cmd.cwd(dir);
