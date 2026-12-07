@@ -9,7 +9,7 @@
 [![TypeScript](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Monaco-3178c6.svg)](https://www.typescriptlang.org)
 [![Web IDE](https://img.shields.io/badge/Web%20Live-ide.zynkapp.es-10b981.svg)](https://ide.zynkapp.es)
 
-[Probar en Web (`ide.zynkapp.es`)](https://ide.zynkapp.es) · [Descargar Instalador Desktop](https://github.com/yeosinn/Zynk-ide/releases/latest) · [Contribuir](./CONTRIBUTING.md)
+[Probar en Web (`ide.zynkapp.es`)](https://ide.zynkapp.es) · [Descargar Instalador Windows (.exe)](https://ide.zynkapp.es/downloads/ZynkIDE_0.1.0_x64-setup.exe) · [GitHub Releases](https://github.com/yeosinn/Zynk-ide/releases) · [Contribuir](./CONTRIBUTING.md)
 
 </div>
 
