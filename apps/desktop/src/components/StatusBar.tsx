@@ -1,4 +1,15 @@
-import { AlertCircle, AlertTriangle, Cloud, GitBranch, Palette, Sparkles, Terminal } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Cloud,
+  Cpu,
+  EyeOff,
+  GitBranch,
+  Palette,
+  Shapes,
+  Sparkles,
+  Terminal,
+} from 'lucide-react';
 import { languageFromFilename } from '../core/monacoSetup';
 import { useZynkStore } from '../core/store';
 
@@ -6,6 +17,9 @@ export function StatusBar() {
   const {
     view,
     learnSubView,
+    iconStyle,
+    pureCodeMode,
+    lspServers,
     gitSummary,
     diagnostics,
     cursorPosition,
@@ -17,7 +31,8 @@ export function StatusBar() {
     aiConfig,
     getActiveTheme,
     cycleTheme,
-    setSettingsOpen,
+    setIconStyle,
+    setPureCodeMode,
     setIdeSidebarTab,
     setView,
   } = useZynkStore();
@@ -64,16 +79,43 @@ export function StatusBar() {
         )}
 
         <button
-          onClick={() => setSettingsOpen(true)}
-          className="flex items-center gap-1 transition hover:text-[var(--text-primary)]"
-          title="Configurar IA"
+          onClick={() => setPureCodeMode(!pureCodeMode)}
+          className={`flex items-center gap-1 transition hover:text-[var(--text-primary)] ${
+            pureCodeMode ? 'text-amber-400' : ''
+          }`}
+          title="Alternar Modo Puro Código (sin IA)"
         >
-          <Sparkles className="h-3 w-3 text-indigo-400" />
-          IA: {aiConfig.provider === 'none' ? 'Sin configurar' : aiConfig.provider}
+          {pureCodeMode ? (
+            <>
+              <EyeOff className="h-3 w-3" />
+              Puro Código
+            </>
+          ) : (
+            <>
+              <Sparkles className="h-3 w-3 text-indigo-400" />
+              IA: {aiConfig.provider === 'none' ? 'Sin configurar' : aiConfig.provider}
+            </>
+          )}
         </button>
 
+        <button
+          onClick={() => setIconStyle(iconStyle === 'colored' ? 'mono' : 'colored')}
+          className="hidden items-center gap-1 transition hover:text-[var(--text-primary)] sm:flex"
+          title="Cambiar estilo de iconos de archivo"
+        >
+          <Shapes className="h-3 w-3" />
+          Iconos: {iconStyle === 'colored' ? 'Color' : 'Mono'}
+        </button>
+
+        {lspServers.some((l) => l.available) && (
+          <span className="hidden items-center gap-1 md:flex" title="Servidores LSP disponibles en sistema">
+            <Cpu className="h-3 w-3 text-emerald-400" />
+            LSP ({lspServers.filter((l) => l.available).length})
+          </span>
+        )}
+
         {loadedSnippetsCount > 0 && view === 'editor' && (
-          <span className="hidden sm:inline">{loadedSnippetsCount} snippets</span>
+          <span className="hidden lg:inline">{loadedSnippetsCount} snippets</span>
         )}
       </div>
 

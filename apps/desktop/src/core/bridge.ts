@@ -1,15 +1,23 @@
 import type {
   CodeSnippetFile,
+  GitBranchList,
   GitSummary,
+  GlobalSkillEntry,
+  HttpClientResponse,
+  InstalledZynkExtension,
+  LspServerProbe,
+  LspSymbolInfo,
   McpServerSummary,
   McpToolInfo,
   MissionTestCase,
   RecentWorkspaceEntry,
+  TimeMachineEntry,
   WorkspaceContextFile,
   WorkspaceExtensionsScan,
   WorkspaceSearchMatch,
   WorkspaceTreeEntry,
 } from '@zynkide/shared';
+import { importPublicGithubRepoForWeb } from './githubWeb';
 import {
   VIRTUAL_DEMO_ROOT,
   isVirtualWorkspace,
@@ -25,9 +33,15 @@ import {
   virtualSearchFiles,
   virtualSnippets,
   virtualWriteFile,
+  webInstallExtensionPackage,
+  webListInstalledExtensions,
   webListRecentWorkspaces,
+  webListTimeMachineSnapshots,
+  webReadTimeMachineSnapshot,
   webRecordRecentWorkspace,
   webRemoveRecentWorkspace,
+  webSaveTimeMachineSnapshot,
+  webUninstallExtensionPackage,
 } from './virtualWorkspace';
 
 export interface AppInfo {
@@ -80,7 +94,7 @@ function toRelPath(rootPath: string, filePath: string): string {
 
 export async function getAppInfo(): Promise<AppInfo> {
   if (isTauriEnvironment()) return tauriInvoke<AppInfo>('get_app_info');
-  return { version: '0.3.0-web', os: 'browser', runtime: 'web-preview' };
+  return { version: '0.4.0-web', os: 'browser', runtime: 'web-preview' };
 }
 
 export async function dbLoadSnapshot(): Promise<LocalDbSnapshot | null> {
@@ -165,13 +179,13 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
 }
 
 export async function listWorkspaceTree(rootPath: string): Promise<WorkspaceTreeEntry[]> {
-  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return virtualBuildTree();
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return virtualBuildTree(rootPath);
   return tauriInvoke<WorkspaceTreeEntry[]>('list_workspace_tree', { rootPath });
 }
 
 export async function readWorkspaceFile(rootPath: string, filePath: string): Promise<string> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    return virtualReadFile(toRelPath(rootPath, filePath));
+    return virtualReadFile(rootPath, toRelPath(rootPath, filePath));
   }
   return tauriInvoke<string>('read_workspace_file', { rootPath, filePath });
 }
@@ -182,7 +196,7 @@ export async function writeWorkspaceFile(
   content: string
 ): Promise<void> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    virtualWriteFile(toRelPath(rootPath, filePath), content);
+    virtualWriteFile(rootPath, toRelPath(rootPath, filePath), content);
     return;
   }
   return tauriInvoke<void>('write_workspace_file', { rootPath, filePath, content });
@@ -194,14 +208,14 @@ export async function createWorkspaceEntry(
   isDir: boolean
 ): Promise<string> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    return virtualCreateEntry(name, isDir);
+    return virtualCreateEntry(rootPath, name, isDir);
   }
   return tauriInvoke<string>('create_workspace_entry', { rootPath, name, isDir });
 }
 
 export async function deleteWorkspaceEntry(rootPath: string, targetPath: string): Promise<void> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    virtualDeleteEntry(toRelPath(rootPath, targetPath));
+    virtualDeleteEntry(rootPath, toRelPath(rootPath, targetPath));
     return;
   }
   return tauriInvoke<void>('delete_workspace_entry', { rootPath, targetPath });
@@ -213,8 +227,9 @@ export async function createProjectFromTemplate(
   templateId: string
 ): Promise<string> {
   if (isVirtualWorkspace(parentDir) || !isTauriEnvironment()) {
-    virtualCreateEntry(`${projectName}/src/index.mjs`, false);
+    virtualCreateEntry(VIRTUAL_DEMO_ROOT, `${projectName}/src/index.mjs`, false);
     virtualWriteFile(
+      VIRTUAL_DEMO_ROOT,
       `${projectName}/src/index.mjs`,
       `// Plantilla ${templateId} en ZynkIDE Web\nconsole.log('Hola desde ${projectName}');\n`
     );
@@ -233,7 +248,7 @@ export async function searchWorkspaceFiles(
   caseSensitive = false
 ): Promise<WorkspaceSearchMatch[]> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    return virtualSearchFiles(query, caseSensitive);
+    return virtualSearchFiles(rootPath, query, caseSensitive);
   }
   return tauriInvoke<WorkspaceSearchMatch[]>('search_workspace_files', {
     rootPath,
@@ -244,46 +259,194 @@ export async function searchWorkspaceFiles(
 
 export async function loadWorkspaceTsContext(rootPath: string): Promise<WorkspaceContextFile[]> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    return virtualContextFiles();
+    return virtualContextFiles(rootPath);
   }
   return tauriInvoke<WorkspaceContextFile[]>('load_workspace_ts_context', { rootPath });
 }
 
 export async function loadWorkspaceSnippets(rootPath: string): Promise<CodeSnippetFile[]> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    return virtualSnippets();
+    return virtualSnippets(rootPath);
   }
   return tauriInvoke<CodeSnippetFile[]>('load_workspace_snippets', { rootPath });
 }
 
+// ---------- Git & GitHub ----------
 export async function gitWorkspaceStatus(rootPath: string): Promise<GitSummary | null> {
-  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return virtualGitSummary();
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return virtualGitSummary(rootPath);
   return tauriInvoke<GitSummary>('git_workspace_status', { rootPath });
 }
 
 export async function gitInitAndCommit(rootPath: string, message: string): Promise<string> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    return 'En modo Web demo los cambios se guardan en almacenamiento local del navegador.';
+    return 'En modo Web virtual los cambios se persisten automáticamente en almacenamiento local.';
   }
   return tauriInvoke<string>('git_init_and_commit', { rootPath, message });
 }
 
 export async function gitFileDiff(rootPath: string, relPath: string): Promise<[string, string]> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    return virtualGitDiff(relPath);
+    return virtualGitDiff(rootPath, relPath);
   }
   return tauriInvoke<[string, string]>('git_file_diff', { rootPath, relPath });
 }
 
+export async function gitCloneRepo(
+  urlOrSlug: string,
+  destParent: string | null,
+  branch?: string,
+  shallow = true
+): Promise<string> {
+  if (!isTauriEnvironment()) {
+    return importPublicGithubRepoForWeb(urlOrSlug, branch);
+  }
+  const targetParent = destParent || (await pickWorkspaceFolder());
+  if (!targetParent) {
+    throw new Error('Selecciona una carpeta destino para clonar');
+  }
+  return tauriInvoke<string>('git_clone_repo', {
+    urlOrSlug,
+    destParent: targetParent,
+    branch: branch || null,
+    shallow,
+  });
+}
+
+export async function gitPullRepo(rootPath: string): Promise<string> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    throw new Error('git pull requiere la app Desktop');
+  }
+  return tauriInvoke<string>('git_pull_repo', { rootPath });
+}
+
+export async function gitPushRepo(rootPath: string): Promise<string> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    throw new Error('git push requiere la app Desktop');
+  }
+  return tauriInvoke<string>('git_push_repo', { rootPath });
+}
+
+export async function gitListBranches(rootPath: string): Promise<GitBranchList> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    return { current: 'main', branches: ['main'] };
+  }
+  return tauriInvoke<GitBranchList>('git_list_branches', { rootPath });
+}
+
+export async function gitCheckoutBranch(
+  rootPath: string,
+  branchName: string,
+  createNew: boolean
+): Promise<string> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    throw new Error('Cambiar rama requiere la app Desktop');
+  }
+  return tauriInvoke<string>('git_checkout_branch', { rootPath, branchName, createNew });
+}
+
+export async function gitStageFile(
+  rootPath: string,
+  relPath: string,
+  stage: boolean
+): Promise<void> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return;
+  return tauriInvoke<void>('git_stage_file', { rootPath, relPath, stage });
+}
+
+// ---------- Extensions & Antigravity ----------
 export async function scanWorkspaceExtensions(
   rootPath: string
 ): Promise<WorkspaceExtensionsScan | null> {
-  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return virtualScanExtensions();
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return virtualScanExtensions(rootPath);
   return tauriInvoke<WorkspaceExtensionsScan>('scan_workspace_extensions', { rootPath });
 }
 
+export async function extListInstalled(
+  workspaceRoot: string | null
+): Promise<InstalledZynkExtension[]> {
+  if (!isTauriEnvironment()) return webListInstalledExtensions();
+  return tauriInvoke<InstalledZynkExtension[]>('ext_list_installed', { workspaceRoot });
+}
+
+export async function extInstallPackage(
+  slug: string,
+  files: Record<string, string>
+): Promise<InstalledZynkExtension> {
+  if (!isTauriEnvironment()) return webInstallExtensionPackage(slug, files);
+  return tauriInvoke<InstalledZynkExtension>('ext_install_package', { slug, files });
+}
+
+export async function extUninstallPackage(slug: string): Promise<void> {
+  if (!isTauriEnvironment()) {
+    webUninstallExtensionPackage(slug);
+    return;
+  }
+  return tauriInvoke<void>('ext_uninstall_package', { slug });
+}
+
+export async function extCreateScaffold(params: {
+  extId: string;
+  name: string;
+  author: string;
+  description: string;
+  templateKind: 'plugin-js' | 'skill-mcp' | 'theme-snippets';
+}): Promise<string> {
+  if (!isTauriEnvironment()) {
+    const cleanId = params.extId.trim().toLowerCase();
+    const manifest = {
+      id: cleanId,
+      name: params.name,
+      version: '1.0.0',
+      author: params.author || 'community',
+      description: params.description,
+      category:
+        params.templateKind === 'skill-mcp'
+          ? 'skills'
+          : params.templateKind === 'theme-snippets'
+            ? 'themes'
+            : 'commands',
+      permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+      ...(params.templateKind === 'plugin-js' ? { main: './index.js' } : {}),
+      ...(params.templateKind === 'skill-mcp' ? { contributes: { skills: ['./SKILL.md'] } } : {}),
+      ...(params.templateKind === 'theme-snippets'
+        ? { contributes: { snippets: ['./snippets.code-snippets'] } }
+        : {}),
+    };
+    const files: Record<string, string> = {
+      'zynk-extension.json': JSON.stringify(manifest, null, 2),
+    };
+    if (params.templateKind === 'plugin-js') {
+      files['index.js'] = `export function activate(zynk) {\n  zynk.commands.register({\n    id: '${cleanId}.run',\n    title: '${params.name}: Ejecutar acción',\n    run: () => {\n      zynk.ui.showToast('success', 'Hola desde ${params.name}');\n    }\n  });\n}`;
+    } else if (params.templateKind === 'skill-mcp') {
+      files['SKILL.md'] = `---\nname: ${cleanId}\ndescription: ${params.description}\n---\n# ${params.name}\n\n- Aplica buenas prácticas de ingeniería limpia.\n`;
+    } else {
+      files['snippets.code-snippets'] = JSON.stringify(
+        {
+          'Custom Snippet': {
+            scope: 'typescript,javascript',
+            prefix: 'zext',
+            body: ["console.log('Zynk Extension:', $1);"],
+            description: params.description,
+          },
+        },
+        null,
+        2
+      );
+    }
+    const ext = webInstallExtensionPackage(cleanId, files);
+    return ext.installDir;
+  }
+  return tauriInvoke<string>('ext_create_scaffold', params);
+}
+
+export async function extScanGlobalAntigravity(): Promise<GlobalSkillEntry[]> {
+  if (!isTauriEnvironment()) return [];
+  return tauriInvoke<GlobalSkillEntry[]>('ext_scan_global_antigravity');
+}
+
+// ---------- MCP ----------
 export async function mcpListServers(rootPath: string): Promise<McpServerSummary[]> {
-  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return virtualMcpServers();
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return virtualMcpServers(rootPath);
   return tauriInvoke<McpServerSummary[]>('mcp_list_servers', { rootPath });
 }
 
@@ -311,6 +474,96 @@ export async function mcpCallTool(
   });
 }
 
+// ---------- Time Machine & LSP & HTTP Client ----------
+export async function tmSaveSnapshot(
+  rootPath: string,
+  filePath: string,
+  content: string,
+  reason: string
+): Promise<void> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    webSaveTimeMachineSnapshot(rootPath, filePath, content, reason);
+    return;
+  }
+  return tauriInvoke<void>('tm_save_snapshot', { rootPath, filePath, content, reason });
+}
+
+export async function tmListSnapshots(
+  rootPath: string,
+  filePath: string
+): Promise<TimeMachineEntry[]> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    return webListTimeMachineSnapshots(rootPath, filePath);
+  }
+  return tauriInvoke<TimeMachineEntry[]>('tm_list_snapshots', { rootPath, filePath });
+}
+
+export async function tmReadSnapshot(
+  rootPath: string,
+  filePath: string,
+  snapshotId: string
+): Promise<string> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    return webReadTimeMachineSnapshot(rootPath, filePath, snapshotId);
+  }
+  return tauriInvoke<string>('tm_read_snapshot', { rootPath, filePath, snapshotId });
+}
+
+export async function lspDetectServers(): Promise<LspServerProbe[]> {
+  if (!isTauriEnvironment()) return [];
+  return tauriInvoke<LspServerProbe[]>('lsp_detect_servers');
+}
+
+export async function lspDocumentSymbols(
+  command: string,
+  rootPath: string,
+  filePath: string,
+  languageId: string,
+  content: string
+): Promise<LspSymbolInfo[]> {
+  if (!isTauriEnvironment()) return [];
+  return tauriInvoke<LspSymbolInfo[]>('lsp_document_symbols', {
+    command,
+    rootPath,
+    filePath,
+    languageId,
+    content,
+  });
+}
+
+export async function httpSendRequest(
+  method: string,
+  url: string,
+  headersJson: string,
+  body: string
+): Promise<HttpClientResponse> {
+  if (isTauriEnvironment()) {
+    return tauriInvoke<HttpClientResponse>('http_send_request', {
+      method,
+      url,
+      headersJson,
+      body,
+    });
+  }
+  const started = performance.now();
+  const headers = headersJson.trim() ? (JSON.parse(headersJson) as Record<string, string>) : {};
+  const res = await fetch(url, {
+    method,
+    headers,
+    body: method !== 'GET' && method !== 'HEAD' && body.trim() ? body : undefined,
+  });
+  const text = await res.text();
+  const headersLines: string[] = [];
+  res.headers.forEach((v, k) => headersLines.push(`${k}: ${v}`));
+  return {
+    status: res.status,
+    durationMs: Math.round(performance.now() - started),
+    headersRaw: headersLines.join('\n'),
+    body: text,
+  };
+}
+
+// ---------- Execution & Checkpoints ----------
 export async function saveAiCheckpoint(
   rootPath: string,
   filePath: string,
@@ -329,7 +582,7 @@ export async function runWorkspaceFile(
   filePath: string
 ): Promise<ExecutionResponse> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    const code = virtualReadFile(toRelPath(rootPath, filePath));
+    const code = virtualReadFile(rootPath, toRelPath(rootPath, filePath));
     return runInBrowserPreview(code);
   }
   return tauriInvoke<ExecutionResponse>('run_workspace_file', { rootPath, filePath });
@@ -342,7 +595,7 @@ export async function runTerminalCommand(
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
     return {
       ok: true,
-      stdout: `[web-shell] Usa la pestaña Terminal interactiva para ejecutar ls, cat o node en el workspace demo.`,
+      stdout: `[web-shell] Usa la pestaña Shell Web (help, ls, cat, node) o instala la app Desktop para ejecutar comandos nativos.`,
       stderr: '',
       exitCode: 0,
       timedOut: false,

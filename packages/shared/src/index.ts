@@ -205,3 +205,82 @@ export interface McpToolInfo {
   description?: string | null;
   inputSchema?: unknown;
 }
+
+export interface GitBranchList {
+  current: string;
+  branches: string[];
+}
+
+export interface ZynkExtensionManifest {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  category: string;
+  permissions: string[];
+  main?: string | null;
+  contributes?: {
+    themes?: string[];
+    iconPacks?: string[];
+    snippets?: string[];
+    skills?: string[];
+    commands?: { id: string; title: string; shortcut?: string }[];
+  } | null;
+}
+
+export interface InstalledZynkExtension {
+  manifest: ZynkExtensionManifest;
+  installDir: string;
+  scope: 'global' | 'workspace' | 'web' | string;
+  mainCode?: string | null;
+  files: Record<string, string>;
+}
+
+export interface MarketplaceExtensionRecord {
+  id: string;
+  slug: string;
+  name: string;
+  author_username: string;
+  version: string;
+  description: string;
+  category: string;
+  manifest_json: ZynkExtensionManifest;
+  files_json?: Record<string, string>;
+  downloads: number;
+  created_at: string;
+}
+
+export interface GlobalSkillEntry {
+  name: string;
+  path: string;
+  source: string;
+  preview: string;
+}
+
+export interface TimeMachineEntry {
+  id: string;
+  createdAtMs: number;
+  reason: string;
+  size: number;
+}
+
+export interface LspServerProbe {
+  id: string;
+  language: string;
+  command: string;
+  available: boolean;
+}
+
+export interface LspSymbolInfo {
+  name: string;
+  kind: number;
+  line: number;
+}
+
+export interface HttpClientResponse {
+  status: number;
+  durationMs: number;
+  headersRaw: string;
+  body: string;
+}

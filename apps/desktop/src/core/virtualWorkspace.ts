@@ -2,26 +2,32 @@ import type {
   CodeSnippetFile,
   DiscoveredSkill,
   GitSummary,
+  InstalledZynkExtension,
   McpServerSummary,
   RecentWorkspaceEntry,
+  TimeMachineEntry,
   WorkspaceContextFile,
   WorkspaceExtensionsScan,
   WorkspaceSearchMatch,
   WorkspaceTreeEntry,
+  ZynkExtensionManifest,
 } from '@zynkide/shared';
 
 export const VIRTUAL_DEMO_ROOT = 'virtual://zynk-starter';
 
-const STORAGE_FILES_KEY = 'zynk_virtual_files_v1';
+const STORAGE_BUCKETS_KEY = 'zynk_virtual_buckets_v2';
 const STORAGE_RECENT_KEY = 'zynk_recent_workspaces_v1';
+const STORAGE_WEB_EXT_KEY = 'zynk_web_extensions_v1';
+const STORAGE_WEB_TM_KEY = 'zynk_web_timemachine_v1';
 
-const DEFAULT_VIRTUAL_FILES: Record<string, string> = {
+const DEFAULT_STARTER_FILES: Record<string, string> = {
   'package.json': `{
   "name": "zynk-starter",
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "start": "node src/index.ts"
+    "start": "node src/index.ts",
+    "test": "node --test"
   }
 }
 `,
@@ -57,6 +63,10 @@ export function buildScoreReport(points: number, streakDays: number): ScoreRepor
 
 const report = buildScoreReport(240, 4);
 console.log('Resultado:', report.label, '-> XP total:', report.total);
+`,
+  'demo.http': `### Probar salud de apide.zynkapp.es
+GET https://apide.zynkapp.es/api/health
+Accept: application/json
 `,
   'AGENTS.md': `# Reglas del proyecto Zynk Starter
 - Responde en español conciso.
@@ -104,39 +114,59 @@ description: Convenciones limpias de TypeScript para ZynkIDE
 `,
 };
 
-function readVirtualMap(): Record<string, string> {
-  if (typeof window === 'undefined') return { ...DEFAULT_VIRTUAL_FILES };
+function readAllBuckets(): Record<string, Record<string, string>> {
+  if (typeof window === 'undefined') {
+    return { [VIRTUAL_DEMO_ROOT]: { ...DEFAULT_STARTER_FILES } };
+  }
   try {
-    const raw = window.localStorage.getItem(STORAGE_FILES_KEY);
+    const raw = window.localStorage.getItem(STORAGE_BUCKETS_KEY);
     if (!raw) {
-      window.localStorage.setItem(STORAGE_FILES_KEY, JSON.stringify(DEFAULT_VIRTUAL_FILES));
-      return { ...DEFAULT_VIRTUAL_FILES };
+      const initial = { [VIRTUAL_DEMO_ROOT]: { ...DEFAULT_STARTER_FILES } };
+      window.localStorage.setItem(STORAGE_BUCKETS_KEY, JSON.stringify(initial));
+      return initial;
     }
-    return JSON.parse(raw) as Record<string, string>;
+    const parsed = JSON.parse(raw) as Record<string, Record<string, string>>;
+    if (!parsed[VIRTUAL_DEMO_ROOT]) {
+      parsed[VIRTUAL_DEMO_ROOT] = { ...DEFAULT_STARTER_FILES };
+    }
+    return parsed;
   } catch {
-    return { ...DEFAULT_VIRTUAL_FILES };
+    return { [VIRTUAL_DEMO_ROOT]: { ...DEFAULT_STARTER_FILES } };
   }
 }
 
-function writeVirtualMap(map: Record<string, string>) {
+function writeAllBuckets(buckets: Record<string, Record<string, string>>) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_FILES_KEY, JSON.stringify(map));
+    window.localStorage.setItem(STORAGE_BUCKETS_KEY, JSON.stringify(buckets));
   } catch {
     // ignore storage quota errors
   }
+}
+
+function getBucket(rootPath: string | null): Record<string, string> {
+  const key = rootPath || VIRTUAL_DEMO_ROOT;
+  const all = readAllBuckets();
+  return all[key] ?? all[VIRTUAL_DEMO_ROOT] ?? { ...DEFAULT_STARTER_FILES };
+}
+
+function setBucket(rootPath: string | null, files: Record<string, string>) {
+  const key = rootPath || VIRTUAL_DEMO_ROOT;
+  const all = readAllBuckets();
+  all[key] = files;
+  writeAllBuckets(all);
+}
+
+export function saveVirtualProjectFiles(rootPath: string, files: Record<string, string>) {
+  setBucket(rootPath, files);
 }
 
 export function isVirtualWorkspace(rootPath: string | null): boolean {
   return Boolean(rootPath && rootPath.startsWith('virtual://'));
 }
 
-export function resetVirtualWorkspace(): void {
-  writeVirtualMap({ ...DEFAULT_VIRTUAL_FILES });
-}
-
-export function virtualBuildTree(): WorkspaceTreeEntry[] {
-  const map = readVirtualMap();
+export function virtualBuildTree(rootPath: string | null = VIRTUAL_DEMO_ROOT): WorkspaceTreeEntry[] {
+  const map = getBucket(rootPath);
   const root: WorkspaceTreeEntry = { name: 'root', path: '', isDir: true, children: [] };
 
   const sortedPaths = Object.keys(map).sort((a, b) => a.localeCompare(b));
@@ -187,8 +217,8 @@ function sortTreeNodes(nodes: WorkspaceTreeEntry[]) {
   }
 }
 
-export function virtualReadFile(relPath: string): string {
-  const map = readVirtualMap();
+export function virtualReadFile(rootPath: string | null, relPath: string): string {
+  const map = getBucket(rootPath);
   const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   if (!(normalized in map)) {
     throw new Error(`Archivo virtual no encontrado: ${normalized}`);
@@ -196,41 +226,49 @@ export function virtualReadFile(relPath: string): string {
   return map[normalized];
 }
 
-export function virtualWriteFile(relPath: string, content: string): void {
-  const map = readVirtualMap();
+export function virtualWriteFile(rootPath: string | null, relPath: string, content: string): void {
+  const map = getBucket(rootPath);
   const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   map[normalized] = content;
-  writeVirtualMap(map);
+  setBucket(rootPath, map);
 }
 
-export function virtualCreateEntry(relPath: string, isDir: boolean): string {
-  const map = readVirtualMap();
+export function virtualCreateEntry(
+  rootPath: string | null,
+  relPath: string,
+  isDir: boolean
+): string {
+  const map = getBucket(rootPath);
   const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   if (isDir) {
     map[`${normalized}/.keep`] = '';
   } else if (!(normalized in map)) {
     map[normalized] = '// Nuevo archivo en ZynkIDE\n';
   }
-  writeVirtualMap(map);
+  setBucket(rootPath, map);
   return normalized;
 }
 
-export function virtualDeleteEntry(relPath: string): void {
-  const map = readVirtualMap();
+export function virtualDeleteEntry(rootPath: string | null, relPath: string): void {
+  const map = getBucket(rootPath);
   const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   delete map[normalized];
   const prefix = `${normalized}/`;
   for (const key of Object.keys(map)) {
     if (key.startsWith(prefix)) delete map[key];
   }
-  writeVirtualMap(map);
+  setBucket(rootPath, map);
 }
 
-export function virtualSearchFiles(query: string, caseSensitive: boolean): WorkspaceSearchMatch[] {
+export function virtualSearchFiles(
+  rootPath: string | null,
+  query: string,
+  caseSensitive: boolean
+): WorkspaceSearchMatch[] {
   const trimmed = query.trim();
   if (!trimmed) return [];
   const needle = caseSensitive ? trimmed : trimmed.toLowerCase();
-  const map = readVirtualMap();
+  const map = getBucket(rootPath);
   const results: WorkspaceSearchMatch[] = [];
 
   for (const [path, content] of Object.entries(map)) {
@@ -253,15 +291,15 @@ export function virtualSearchFiles(query: string, caseSensitive: boolean): Works
   return results;
 }
 
-export function virtualContextFiles(): WorkspaceContextFile[] {
-  const map = readVirtualMap();
+export function virtualContextFiles(rootPath: string | null): WorkspaceContextFile[] {
+  const map = getBucket(rootPath);
   return Object.entries(map)
     .filter(([p]) => /\.(ts|tsx|js|jsx|mjs|json)$/i.test(p) && !p.endsWith('/.keep'))
     .map(([path, content]) => ({ path, content }));
 }
 
-export function virtualSnippets(): CodeSnippetFile[] {
-  const map = readVirtualMap();
+export function virtualSnippets(rootPath: string | null): CodeSnippetFile[] {
+  const map = getBucket(rootPath);
   return Object.entries(map)
     .filter(([p]) => p.endsWith('.code-snippets'))
     .map(([path, rawJson]) => ({
@@ -271,8 +309,8 @@ export function virtualSnippets(): CodeSnippetFile[] {
     }));
 }
 
-export function virtualScanExtensions(): WorkspaceExtensionsScan {
-  const map = readVirtualMap();
+export function virtualScanExtensions(rootPath: string | null): WorkspaceExtensionsScan {
+  const map = getBucket(rootPath);
   const skills: DiscoveredSkill[] = [];
   const rulesFiles: string[] = [];
 
@@ -297,8 +335,8 @@ export function virtualScanExtensions(): WorkspaceExtensionsScan {
   };
 }
 
-export function virtualMcpServers(): McpServerSummary[] {
-  const map = readVirtualMap();
+export function virtualMcpServers(rootPath: string | null): McpServerSummary[] {
+  const map = getBucket(rootPath);
   const raw = map['.zynk/mcp.json'];
   if (!raw) return [];
   try {
@@ -316,23 +354,28 @@ export function virtualMcpServers(): McpServerSummary[] {
   }
 }
 
-export function virtualGitSummary(): GitSummary {
-  const map = readVirtualMap();
-  const changed = Object.keys(map).filter((k) => DEFAULT_VIRTUAL_FILES[k] !== map[k]);
+export function virtualGitSummary(rootPath: string | null): GitSummary {
+  const map = getBucket(rootPath);
+  const isStarter = !rootPath || rootPath === VIRTUAL_DEMO_ROOT;
+  const changed = isStarter
+    ? Object.keys(map).filter((k) => DEFAULT_STARTER_FILES[k] !== map[k])
+    : [];
   return {
     isRepo: true,
-    branch: 'main (demo)',
+    branch: isStarter ? 'main (demo)' : 'main (github)',
     changedFiles: changed.length,
     summaryLines: changed.map((p) => ` M ${p}`),
   };
 }
 
-export function virtualGitDiff(relPath: string): [string, string] {
-  const map = readVirtualMap();
+export function virtualGitDiff(rootPath: string | null, relPath: string): [string, string] {
+  const map = getBucket(rootPath);
   const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  return [DEFAULT_VIRTUAL_FILES[normalized] ?? '', map[normalized] ?? ''];
+  const base = !rootPath || rootPath === VIRTUAL_DEMO_ROOT ? (DEFAULT_STARTER_FILES[normalized] ?? '') : '';
+  return [base, map[normalized] ?? ''];
 }
 
+// ---------- Web Fallback: Recent Workspaces ----------
 export function webListRecentWorkspaces(): RecentWorkspaceEntry[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -365,4 +408,115 @@ export function webRemoveRecentWorkspace(path: string): void {
   } catch {
     // ignore
   }
+}
+
+// ---------- Web Fallback: Zynk Extensions Storage ----------
+export function webListInstalledExtensions(): InstalledZynkExtension[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_WEB_EXT_KEY);
+    return raw ? (JSON.parse(raw) as InstalledZynkExtension[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function webInstallExtensionPackage(
+  slug: string,
+  files: Record<string, string>
+): InstalledZynkExtension {
+  const manifestRaw = files['zynk-extension.json'];
+  if (!manifestRaw) {
+    throw new Error('Paquete sin zynk-extension.json');
+  }
+  const manifest = JSON.parse(manifestRaw) as ZynkExtensionManifest;
+  const mainKey = manifest.main?.replace(/^\.\//, '');
+  const ext: InstalledZynkExtension = {
+    manifest,
+    installDir: `web://extensions/${slug}`,
+    scope: 'web',
+    mainCode: mainKey ? files[mainKey] ?? null : null,
+    files,
+  };
+  const prev = webListInstalledExtensions().filter((e) => e.manifest.id !== manifest.id);
+  try {
+    window.localStorage.setItem(STORAGE_WEB_EXT_KEY, JSON.stringify([ext, ...prev]));
+  } catch {
+    // ignore
+  }
+  return ext;
+}
+
+export function webUninstallExtensionPackage(slug: string): void {
+  const next = webListInstalledExtensions().filter((e) => e.manifest.id !== slug);
+  try {
+    window.localStorage.setItem(STORAGE_WEB_EXT_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+}
+
+// ---------- Web Fallback: Local Time Machine ----------
+interface WebTmItem {
+  id: string;
+  createdAtMs: number;
+  reason: string;
+  content: string;
+}
+
+function readWebTmAll(): Record<string, WebTmItem[]> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(STORAGE_WEB_TM_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, WebTmItem[]>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function webSaveTimeMachineSnapshot(
+  rootPath: string,
+  filePath: string,
+  content: string,
+  reason: string
+): void {
+  const key = `${rootPath}::${filePath}`;
+  const all = readWebTmAll();
+  const arr = all[key] ?? [];
+  if (arr[0]?.content === content) return;
+  const item: WebTmItem = {
+    id: `${Date.now()}`,
+    createdAtMs: Date.now(),
+    reason,
+    content,
+  };
+  all[key] = [item, ...arr].slice(0, 15);
+  try {
+    window.localStorage.setItem(STORAGE_WEB_TM_KEY, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+export function webListTimeMachineSnapshots(rootPath: string, filePath: string): TimeMachineEntry[] {
+  const key = `${rootPath}::${filePath}`;
+  const arr = readWebTmAll()[key] ?? [];
+  return arr.map((item) => ({
+    id: item.id,
+    createdAtMs: item.createdAtMs,
+    reason: item.reason,
+    size: item.content.length,
+  }));
+}
+
+export function webReadTimeMachineSnapshot(
+  rootPath: string,
+  filePath: string,
+  snapshotId: string
+): string {
+  const key = `${rootPath}::${filePath}`;
+  const arr = readWebTmAll()[key] ?? [];
+  const hit = arr.find((i) => i.id === snapshotId);
+  if (!hit) throw new Error('Snapshot no encontrado');
+  return hit.content;
 }

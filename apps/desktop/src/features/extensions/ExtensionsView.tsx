@@ -3,11 +3,20 @@ import type { McpToolInfo } from '@zynkide/shared';
 import {
   Blocks,
   Check,
+  CloudUpload,
+  Cpu,
+  Download,
   FileCode2,
+  FolderPlus,
   Palette,
   Play,
   Plug,
-  ShieldCheck,
+  Power,
+  RefreshCw,
+  Search,
+  Shapes,
+  Sparkles,
+  Trash2,
   Upload,
   Wrench,
 } from 'lucide-react';
@@ -18,27 +27,53 @@ export function ExtensionsView() {
   const {
     themes,
     themeId,
+    iconStyle,
     workspaceRoot,
     workspaceExtensions,
+    globalAntigravitySkills,
     activeSkillNames,
     mcpServers,
     loadedSnippetsCount,
+    installedExtensions,
+    disabledExtensionIds,
+    marketplaceExtensions,
+    lspServers,
+    currentUser,
     setThemeById,
+    setIconStyle,
     importVsCodeTheme,
     toggleSkillActive,
+    reloadExtensions,
+    refreshMarketplace,
+    installMarketplaceExt,
+    uninstallInstalledExt,
+    toggleExtensionEnabled,
+    createAndOpenExtension,
+    publishInstalledExt,
+    removeMarketplaceExt,
+    probeLspServers,
     pushToast,
   } = useZynkStore();
 
-  const [tab, setTab] = useState<'themes' | 'skills' | 'mcp'>('themes');
+  const [tab, setTab] = useState<'marketplace' | 'installed' | 'studio'>('marketplace');
+  const [marketQuery, setMarketQuery] = useState('');
+  const [marketCat, setMarketCat] = useState('all');
   const [rawThemeJson, setRawThemeJson] = useState('');
 
   // Live MCP Inspector state
   const [selectedServer, setSelectedServer] = useState<string | null>(null);
   const [mcpTools, setMcpTools] = useState<McpToolInfo[]>([]);
   const [mcpBusy, setMcpBusy] = useState(false);
-  const [selectedToolName, setSelectedToolName] = useState<string>('');
+  const [selectedToolName, setSelectedToolName] = useState('');
   const [toolArgsJson, setToolArgsJson] = useState('{}');
   const [toolOutput, setToolOutput] = useState<string | null>(null);
+
+  // Extension Studio scaffold state
+  const [extName, setExtName] = useState('Mi Primera Extensión');
+  const [extId, setExtId] = useState('comunidad.mi-plugin');
+  const [extDesc, setExtDesc] = useState('Comando rápido personalizado para ZynkIDE');
+  const [extTemplate, setExtTemplate] = useState<'plugin-js' | 'skill-mcp' | 'theme-snippets'>('plugin-js');
+  const [creating, setCreating] = useState(false);
 
   const handleUploadThemeFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -84,6 +119,25 @@ export function ExtensionsView() {
     }
   };
 
+  const handleCreateExt = async () => {
+    if (!extName.trim() || !extId.trim() || creating) return;
+    setCreating(true);
+    try {
+      await createAndOpenExtension({
+        extId: extId.trim(),
+        name: extName.trim(),
+        description: extDesc.trim() || extName.trim(),
+        templateKind: extTemplate,
+      });
+    } catch (err) {
+      pushToast('error', String(err));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const installedIds = new Set(installedExtensions.map((e) => e.manifest.id));
+
   return (
     <div className="h-full overflow-y-auto px-8 py-8">
       <div className="mx-auto max-w-4xl space-y-6">
@@ -94,352 +148,611 @@ export function ExtensionsView() {
           <div>
             <h1 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
               <Blocks className="h-4 w-4 text-indigo-400" />
-              Temas, Skills, Snippets & MCP
+              Zynk Extensions, Marketplace & Estándares
             </h1>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Temas VS Code JSON, `.code-snippets`, Skills estilo Antigravity (`SKILL.md` / `AGENTS.md`) e inspector real de herramientas MCP (`stdio`).
+              Instala extensiones de ZynkIDE o crea las tuyas propias y compártelas. Compatible con Skills de Antigravity, MCP `stdio`, LSP y temas/snippets JSON.
             </p>
           </div>
 
           <div
-            className="flex gap-1 rounded-md border p-0.5 text-xs"
+            className="flex shrink-0 gap-1 rounded-md border p-0.5 text-xs"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <button
-              onClick={() => setTab('themes')}
+              onClick={() => setTab('marketplace')}
               className={`rounded px-3 py-1 transition ${
-                tab === 'themes' ? 'bg-indigo-600 text-white' : 'text-[var(--text-secondary)]'
+                tab === 'marketplace' ? 'bg-indigo-600 text-white' : 'text-[var(--text-secondary)]'
               }`}
             >
-              Temas ({themes.length})
+              Marketplace ({marketplaceExtensions.length})
             </button>
             <button
-              onClick={() => setTab('skills')}
+              onClick={() => setTab('installed')}
               className={`rounded px-3 py-1 transition ${
-                tab === 'skills' ? 'bg-indigo-600 text-white' : 'text-[var(--text-secondary)]'
+                tab === 'installed' ? 'bg-indigo-600 text-white' : 'text-[var(--text-secondary)]'
               }`}
             >
-              Skills ({workspaceExtensions?.skills.length ?? 0})
+              Instaladas & Config ({installedExtensions.length})
             </button>
             <button
-              onClick={() => setTab('mcp')}
+              onClick={() => setTab('studio')}
               className={`rounded px-3 py-1 transition ${
-                tab === 'mcp' ? 'bg-indigo-600 text-white' : 'text-[var(--text-secondary)]'
+                tab === 'studio' ? 'bg-indigo-600 text-white' : 'text-[var(--text-secondary)]'
               }`}
             >
-              MCP ({mcpServers.length}) & Compat
+              Crear Extensión
             </button>
           </div>
         </div>
 
-        {tab === 'themes' && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {themes.map((t) => {
-                const active = t.id === themeId;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => setThemeById(t.id)}
-                    className={`flex flex-col justify-between rounded-lg border p-3.5 text-left transition ${
-                      active ? 'border-indigo-500 ring-1 ring-indigo-500/40' : ''
-                    }`}
-                    style={{
-                      backgroundColor: t.vars.surface,
-                      borderColor: active ? t.vars.accent : 'var(--border-hairline)',
-                    }}
-                  >
-                    <div className="flex w-full items-center justify-between">
-                      <span
-                        className="flex items-center gap-2 text-xs font-semibold"
-                        style={{ color: t.vars.textPrimary }}
-                      >
-                        <Palette className="h-3.5 w-3.5" style={{ color: t.vars.accent }} />
-                        {t.name}
-                      </span>
-                      {active && <Check className="h-3.5 w-3.5 text-emerald-400" />}
-                    </div>
-
-                    <div className="mt-3 flex gap-1.5">
-                      {[
-                        t.vars.canvas,
-                        t.vars.elevated,
-                        t.vars.accent,
-                        `#${t.monacoTokens.string}`,
-                        `#${t.monacoTokens.number}`,
-                      ].map((hex, i) => (
-                        <span
-                          key={i}
-                          className="h-3 w-6 rounded-sm border border-white/10"
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div
-              className="space-y-3 rounded-lg border p-4"
-              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
-                  <Upload className="h-3.5 w-3.5 text-indigo-400" />
-                  Importar Tema JSON de VS Code
-                </span>
-                <label className="cursor-pointer rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-                  Subir archivo .json
-                  <input
-                    type="file"
-                    accept=".json,application/json"
-                    onChange={(e) => void handleUploadThemeFile(e)}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-              <textarea
-                rows={4}
-                value={rawThemeJson}
-                onChange={(e) => setRawThemeJson(e.target.value)}
-                placeholder='Pega aquí el JSON de un tema de VS Code ({ "name": "...", "type": "dark", "colors": { "editor.background": "#..." } })'
-                className="w-full rounded border p-2.5 font-mono text-xs outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
-                }}
-              />
-              <button
-                onClick={() => {
-                  importVsCodeTheme(rawThemeJson);
-                  setRawThemeJson('');
-                }}
-                disabled={!rawThemeJson.trim()}
-                className="rounded bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+        {/* TAB 1: MARKETPLACE */}
+        {tab === 'marketplace' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="flex min-w-[220px] flex-1 items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
               >
-                Importar y aplicar tema
+                <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <input
+                  value={marketQuery}
+                  onChange={(e) => {
+                    const q = e.target.value;
+                    setMarketQuery(q);
+                    void refreshMarketplace(q, marketCat);
+                  }}
+                  placeholder="Buscar extensiones oficiales o de la comunidad..."
+                  className="w-full bg-transparent outline-none placeholder:text-[var(--text-muted)]"
+                />
+              </div>
+
+              <select
+                value={marketCat}
+                onChange={(e) => {
+                  const cat = e.target.value;
+                  setMarketCat(cat);
+                  void refreshMarketplace(marketQuery, cat);
+                }}
+                className="rounded-md border px-2.5 py-1.5 text-xs outline-none"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+              >
+                <option value="all">Todas las categorías</option>
+                <option value="commands">Plugins & Comandos</option>
+                <option value="snippets">Snippets</option>
+                <option value="themes">Temas & Iconos</option>
+                <option value="skills">Skills IA</option>
+              </select>
+
+              <button
+                onClick={() => void refreshMarketplace(marketQuery, marketCat)}
+                className="rounded-md border border-[var(--border-hairline)] p-2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                title="Actualizar catálogo"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
               </button>
             </div>
-          </div>
-        )}
 
-        {tab === 'skills' && (
-          <div className="space-y-4">
-            {!workspaceRoot ? (
-              <p className="text-xs text-[var(--text-muted)]">
-                Abre una carpeta o el proyecto demo en el IDE para detectar `.agents/skills/*/SKILL.md`, `.zynk/skills/*/SKILL.md`, `AGENTS.md` y `.vscode/*.code-snippets`.
-              </p>
+            {marketplaceExtensions.length === 0 ? (
+              <div
+                className="rounded-lg border p-6 text-center text-xs text-[var(--text-muted)]"
+                style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+              >
+                Sin resultados en el Marketplace o sin conexión con el servidor (`apide.zynkapp.es`).
+              </div>
             ) : (
-              <>
-                <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-secondary)]">
-                  <span
-                    className="rounded border px-2.5 py-1 font-mono text-[11px]"
-                    style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
-                  >
-                    Snippets VS Code activos en Monaco: <strong className="text-[var(--text-primary)]">{loadedSnippetsCount}</strong>
-                  </span>
-                </div>
-
-                {workspaceExtensions?.rulesFiles && workspaceExtensions.rulesFiles.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                      Reglas detectadas
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {workspaceExtensions.rulesFiles.map((rf) => (
-                        <span
-                          key={rf}
-                          className="flex items-center gap-1.5 rounded border border-[var(--border-hairline)] px-2.5 py-1 font-mono text-xs"
-                        >
-                          <FileCode2 className="h-3.5 w-3.5 text-indigo-400" />
-                          {rf}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-2">
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                    Skills compatibles con Antigravity ({workspaceExtensions?.skills.length ?? 0})
-                  </span>
-                  {!workspaceExtensions || workspaceExtensions.skills.length === 0 ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {marketplaceExtensions.map((item) => {
+                  const isInstalled = installedIds.has(item.slug);
+                  const isMine = currentUser?.username === item.author_username;
+                  return (
                     <div
-                      className="rounded-lg border p-4 text-xs text-[var(--text-secondary)]"
-                      style={{ borderColor: 'var(--border-hairline)' }}
+                      key={item.slug}
+                      className="flex flex-col justify-between rounded-lg border p-4"
+                      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
                     >
-                      No se encontraron archivos <code>SKILL.md</code> en este proyecto. Crea{' '}
-                      <code>.zynk/skills/mi-skill/SKILL.md</code> o{' '}
-                      <code>.agents/skills/mi-skill/SKILL.md</code> y actualiza el explorador.
-                    </div>
-                  ) : (
-                    workspaceExtensions.skills.map((skill) => {
-                      const active = activeSkillNames.includes(skill.name);
-                      return (
-                        <div
-                          key={skill.path}
-                          className="flex items-start justify-between gap-4 rounded-lg border p-3.5"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-hairline)',
-                          }}
-                        >
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-                              <span>{skill.name}</span>
-                              <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-400">
-                                {skill.source}
-                              </span>
+                      <div className="space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-semibold text-[var(--text-primary)]">
+                              {item.name}
                             </div>
-                            <pre className="max-h-24 overflow-hidden whitespace-pre-wrap font-mono text-[11px] text-[var(--text-secondary)]">
-                              {skill.preview}
-                            </pre>
+                            <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                              {item.slug} · @{item.author_username} · v{item.version}
+                            </div>
                           </div>
-                          <button
-                            onClick={() => toggleSkillActive(skill.name)}
-                            className={`shrink-0 rounded px-2.5 py-1 text-xs font-medium ${
-                              active
-                                ? 'bg-emerald-500/15 text-emerald-400'
-                                : 'border border-[var(--border-hairline)] text-[var(--text-secondary)]'
-                            }`}
-                          >
-                            {active ? 'Activa' : 'Activar'}
-                          </button>
+                          <span className="rounded bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] text-indigo-300">
+                            {item.category}
+                          </span>
                         </div>
-                      );
-                    })
-                  )}
-                </div>
-              </>
+                        <p className="text-xs text-[var(--text-secondary)]">{item.description}</p>
+                      </div>
+
+                      <div className="mt-4 flex items-center justify-between border-t pt-3 text-[11px]" style={{ borderColor: 'var(--border-hairline)' }}>
+                        <span className="font-mono text-[var(--text-muted)]">
+                          {item.downloads} descargas
+                        </span>
+
+                        <div className="flex items-center gap-1.5">
+                          {isMine && (
+                            <button
+                              onClick={() => void removeMarketplaceExt(item.slug)}
+                              className="rounded p-1 text-[var(--text-muted)] hover:text-red-400"
+                              title="Retirar del Marketplace"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {isInstalled ? (
+                            <button
+                              onClick={() => void uninstallInstalledExt(item.slug)}
+                              className="flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-400 hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
+                            >
+                              <Check className="h-3 w-3" />
+                              Instalada
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => void installMarketplaceExt(item.slug)}
+                              className="flex items-center gap-1 rounded bg-indigo-600 px-3 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
+                            >
+                              <Download className="h-3 w-3" />
+                              Instalar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         )}
 
-        {tab === 'mcp' && (
-          <div className="space-y-4 text-xs">
-            <div
-              className="space-y-3 rounded-lg border p-4"
-              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
-            >
+        {/* TAB 2: INSTALLED EXTENSIONS, ANTIGRAVITY SKILLS, THEMES, ICONS, MCP, LSP */}
+        {tab === 'installed' && (
+          <div className="space-y-6 text-xs">
+            {/* Installed Zynk Extensions */}
+            <section className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-                  <Plug className="h-4 w-4 text-indigo-400" />
-                  Servidores MCP configurados (`.zynk/mcp.json` / `.mcp.json`)
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Extensiones Zynk Instaladas ({installedExtensions.length})
+                </span>
+                <button
+                  onClick={() => void reloadExtensions()}
+                  className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Hot Reload
+                </button>
+              </div>
+
+              {installedExtensions.length === 0 ? (
+                <div
+                  className="rounded-lg border p-4 text-[var(--text-secondary)]"
+                  style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+                >
+                  No tienes extensiones Zynk instaladas todavía. Instala una desde <strong>Marketplace</strong> o crea una en <strong>Crear Extensión</strong>.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {installedExtensions.map((ext) => {
+                    const enabled = !disabledExtensionIds.includes(ext.manifest.id);
+                    return (
+                      <div
+                        key={ext.manifest.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3.5"
+                        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                            <span>{ext.manifest.name}</span>
+                            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                              v{ext.manifest.version} · {ext.scope}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[var(--text-secondary)]">
+                            {ext.manifest.description}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {ext.manifest.permissions.map((perm) => (
+                              <span
+                                key={perm}
+                                className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-muted)]"
+                              >
+                                {perm}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => void publishInstalledExt(ext)}
+                            className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:border-indigo-500/40 hover:text-[var(--text-primary)]"
+                            title="Subir / actualizar en Zynk Marketplace"
+                          >
+                            <CloudUpload className="h-3 w-3" />
+                            Publicar
+                          </button>
+                          <button
+                            onClick={() => void toggleExtensionEnabled(ext.manifest.id)}
+                            className={`flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium ${
+                              enabled
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : 'border border-[var(--border-hairline)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            <Power className="h-3 w-3" />
+                            {enabled ? 'Activa' : 'Pausada'}
+                          </button>
+                          <button
+                            onClick={() => void uninstallInstalledExt(ext.manifest.id)}
+                            className="rounded p-1.5 text-[var(--text-muted)] hover:text-red-400"
+                            title="Desinstalar"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Icon Packs + Themes */}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Iconos por archivo y Temas ({themes.length})
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Shapes className="h-3.5 w-3.5 text-indigo-400" />
+                  <button
+                    onClick={() => setIconStyle('colored')}
+                    className={`rounded px-2.5 py-1 text-[11px] ${
+                      iconStyle === 'colored' ? 'bg-indigo-600 text-white' : 'border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Iconos a color
+                  </button>
+                  <button
+                    onClick={() => setIconStyle('mono')}
+                    className={`rounded px-2.5 py-1 text-[11px] ${
+                      iconStyle === 'mono' ? 'bg-indigo-600 text-white' : 'border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Monocromo
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {themes.map((t) => {
+                  const active = t.id === themeId;
+                  return (
+                    <button
+                      key={t.id}
+                      onClick={() => setThemeById(t.id)}
+                      className={`flex flex-col justify-between rounded-lg border p-3.5 text-left transition ${
+                        active ? 'border-indigo-500 ring-1 ring-indigo-500/40' : ''
+                      }`}
+                      style={{
+                        backgroundColor: t.vars.surface,
+                        borderColor: active ? t.vars.accent : 'var(--border-hairline)',
+                      }}
+                    >
+                      <div className="flex w-full items-center justify-between">
+                        <span className="flex items-center gap-2 font-semibold" style={{ color: t.vars.textPrimary }}>
+                          <Palette className="h-3.5 w-3.5" style={{ color: t.vars.accent }} />
+                          {t.name}
+                        </span>
+                        {active && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+                      </div>
+
+                      <div className="mt-3 flex gap-1.5">
+                        {[t.vars.canvas, t.vars.elevated, t.vars.accent, `#${t.monacoTokens.string}`, `#${t.monacoTokens.number}`].map(
+                          (hex, i) => (
+                            <span
+                              key={i}
+                              className="h-3 w-6 rounded-sm border border-white/10"
+                              style={{ backgroundColor: hex }}
+                            />
+                          )
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                className="space-y-2.5 rounded-lg border p-4"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 font-medium text-[var(--text-primary)]">
+                    <Upload className="h-3.5 w-3.5 text-indigo-400" />
+                    Importar Tema JSON
+                  </span>
+                  <label className="cursor-pointer rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                    Subir .json
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={(e) => void handleUploadThemeFile(e)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <textarea
+                  rows={3}
+                  value={rawThemeJson}
+                  onChange={(e) => setRawThemeJson(e.target.value)}
+                  placeholder='Pega JSON de tema ({ "name": "...", "type": "dark", "colors": { "editor.background": "#..." } })'
+                  className="w-full rounded border p-2 font-mono text-[11px] outline-none"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                />
+                <button
+                  onClick={() => {
+                    importVsCodeTheme(rawThemeJson);
+                    setRawThemeJson('');
+                  }}
+                  disabled={!rawThemeJson.trim()}
+                  className="rounded bg-indigo-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+                >
+                  Importar y aplicar
+                </button>
+              </div>
+            </section>
+
+            {/* Antigravity Global + Workspace Skills + Snippets + MCP + LSP */}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Skills Antigravity (Proyecto + Globales) · Snippets ({loadedSnippetsCount})
                 </span>
               </div>
 
-              {mcpServers.length === 0 ? (
-                <p className="text-[var(--text-secondary)]">
-                  Abre un proyecto con <code>.zynk/mcp.json</code> o <code>.mcp.json</code> para listar herramientas MCP por <code>stdio</code> en tiempo real.
-                </p>
+              {[...(workspaceExtensions?.skills ?? []), ...globalAntigravitySkills].length === 0 ? (
+                <div
+                  className="rounded-lg border p-4 text-[var(--text-secondary)]"
+                  style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+                >
+                  No se detectaron Skills aún en el proyecto ni en <code>~/.gemini/antigravity/skills</code>.
+                </div>
               ) : (
                 <div className="space-y-2">
-                  {mcpServers.map((srv) => (
-                    <div
-                      key={srv.name}
-                      className="flex items-center justify-between gap-3 rounded border p-3"
-                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                    >
-                      <div className="min-w-0">
-                        <div className="font-mono font-semibold text-[var(--text-primary)]">{srv.name}</div>
-                        <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">
-                          {srv.command} {srv.args.join(' ')}
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => void handleInspectServer(srv.name)}
-                        disabled={mcpBusy}
-                        className="flex shrink-0 items-center gap-1.5 rounded bg-indigo-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+                  {[...(workspaceExtensions?.skills ?? []), ...globalAntigravitySkills].map((skill) => {
+                    const active = activeSkillNames.includes(skill.name);
+                    return (
+                      <div
+                        key={skill.path}
+                        className="flex items-start justify-between gap-4 rounded-lg border p-3"
+                        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
                       >
-                        <Wrench className="h-3 w-3" />
-                        Listar Tools
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                            <Sparkles className="h-3 w-3 text-indigo-400" />
+                            <span>{skill.name}</span>
+                            <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+                              {skill.source}
+                            </span>
+                          </div>
+                          <div className="line-clamp-2 font-mono text-[10.5px] text-[var(--text-muted)]">
+                            {skill.preview}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => toggleSkillActive(skill.name)}
+                          className={`shrink-0 rounded px-2.5 py-1 text-[11px] font-medium ${
+                            active
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {active ? 'Activa' : 'Activar'}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
-              {selectedServer && mcpTools.length > 0 && (
+              {/* MCP + LSP */}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <div
-                  className="space-y-3 border-t pt-3"
-                  style={{ borderColor: 'var(--border-hairline)' }}
+                  className="space-y-2.5 rounded-lg border p-4"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
                 >
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                    Herramientas de {selectedServer} ({mcpTools.length})
+                  <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                    <Plug className="h-4 w-4 text-indigo-400" />
+                    Servidores MCP ({mcpServers.length})
                   </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    {mcpTools.map((tool) => (
-                      <button
-                        key={tool.name}
-                        onClick={() => setSelectedToolName(tool.name)}
-                        className={`rounded border px-2.5 py-1 font-mono text-[11px] transition ${
-                          selectedToolName === tool.name
-                            ? 'border-indigo-500 bg-indigo-500/15 text-indigo-300'
-                            : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {tool.name}
-                      </button>
-                    ))}
-                  </div>
-
-                  {selectedToolName && (
-                    <div className="space-y-2">
-                      <div className="text-[11px] text-[var(--text-secondary)]">
-                        {mcpTools.find((t) => t.name === selectedToolName)?.description || 'Sin descripción'}
+                  {mcpServers.length === 0 ? (
+                    <p className="text-[var(--text-muted)]">
+                      Abre un proyecto con <code>.zynk/mcp.json</code> para listar y probar tools `stdio`.
+                    </p>
+                  ) : (
+                    mcpServers.map((srv) => (
+                      <div key={srv.name} className="flex items-center justify-between gap-2 rounded border p-2" style={{ borderColor: 'var(--border-hairline)' }}>
+                        <span className="truncate font-mono text-[var(--text-primary)]">{srv.name}</span>
+                        <button
+                          disabled={mcpBusy}
+                          onClick={() => void handleInspectServer(srv.name)}
+                          className="flex items-center gap-1 rounded bg-indigo-600 px-2 py-1 text-[10.5px] text-white"
+                        >
+                          <Wrench className="h-3 w-3" />
+                          Tools
+                        </button>
                       </div>
-                      <textarea
-                        rows={3}
+                    ))
+                  )}
+
+                  {selectedServer && mcpTools.length > 0 && (
+                    <div className="space-y-2 border-t pt-2" style={{ borderColor: 'var(--border-hairline)' }}>
+                      <div className="flex flex-wrap gap-1">
+                        {mcpTools.map((t) => (
+                          <button
+                            key={t.name}
+                            onClick={() => setSelectedToolName(t.name)}
+                            className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                              selectedToolName === t.name ? 'border-indigo-500 text-indigo-300' : 'border-[var(--border-hairline)]'
+                            }`}
+                          >
+                            {t.name}
+                          </button>
+                        ))}
+                      </div>
+                      <input
                         value={toolArgsJson}
                         onChange={(e) => setToolArgsJson(e.target.value)}
-                        placeholder='Argumentos JSON, ej: { "path": "." }'
-                        className="w-full rounded border p-2 font-mono text-[11px] outline-none"
+                        className="w-full rounded border px-2 py-1 font-mono text-[10.5px] outline-none"
                         style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                       />
                       <button
+                        disabled={mcpBusy || !selectedToolName}
                         onClick={() => void handleInvokeTool()}
-                        disabled={mcpBusy}
-                        className="flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+                        className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-[10.5px] text-white"
                       >
                         <Play className="h-3 w-3" />
-                        Ejecutar `{selectedToolName}`
+                        Ejecutar
                       </button>
+                      {toolOutput && (
+                        <pre className="max-h-32 overflow-auto rounded border p-2 font-mono text-[10px]" style={{ borderColor: 'var(--border-hairline)' }}>
+                          {toolOutput}
+                        </pre>
+                      )}
                     </div>
                   )}
-
-                  {toolOutput && (
-                    <pre
-                      className="max-h-56 overflow-auto rounded border p-3 font-mono text-[11px] text-[var(--text-primary)]"
-                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                    >
-                      {toolOutput}
-                    </pre>
-                  )}
                 </div>
-              )}
-            </div>
 
+                <div
+                  className="space-y-2.5 rounded-lg border p-4"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                      <Cpu className="h-4 w-4 text-emerald-400" />
+                      Bridge LSP Multi-lenguaje
+                    </span>
+                    <button
+                      onClick={() => void probeLspServers()}
+                      className="text-[11px] text-indigo-400 hover:underline"
+                    >
+                      Re-escanear
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {lspServers.map((lsp) => (
+                      <div key={lsp.id} className="flex items-center justify-between font-mono text-[11px]">
+                        <span className="text-[var(--text-secondary)]">
+                          {lsp.language} ({lsp.command})
+                        </span>
+                        <span className={lsp.available ? 'text-emerald-400' : 'text-[var(--text-muted)]'}>
+                          {lsp.available ? 'Detectado' : 'No instalado'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* TAB 3: EXTENSION STUDIO */}
+        {tab === 'studio' && (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <div
-              className="space-y-2 rounded-lg border p-4"
+              className="space-y-4 rounded-lg border p-5 text-xs"
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
             >
               <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                Matriz honesta de compatibilidad
+                <FolderPlus className="h-4 w-4 text-indigo-400" />
+                Zynk Extension Studio
               </div>
-              <ul className="list-disc space-y-1 pl-5 text-[var(--text-secondary)]">
-                <li>
-                  <strong>Soportado hoy:</strong> Temas JSON de VS Code, Snippets <code>.code-snippets</code>, IntelliSense multi-archivo TS/JS de Monaco, Terminal PTY real (<code>portable-pty</code> + <code>xterm.js</code>), Antigravity <code>SKILL.md</code> / <code>AGENTS.md</code> y cliente MCP <code>stdio</code> JSON-RPC 2.0 en Desktop.
-                </li>
-                <li>
-                  <strong>Hoja de ruta v1.1+:</strong> Clientes LSP genéricos para Python (<code>pyright</code>), Rust (<code>rust-analyzer</code>) y Go (<code>gopls</code>).
-                </li>
-                <li>
-                  <strong>Limitación transparente:</strong> Las extensiones binarias <code>.vsix</code> que dependen de la API propietaria <code>vscode.*</code> no son nativas sin embeber un Extension Host completo.
-                </li>
-              </ul>
+
+              <div className="space-y-1.5">
+                <label className="text-[var(--text-secondary)]">Nombre de tu extensión</label>
+                <input
+                  value={extName}
+                  onChange={(e) => setExtName(e.target.value)}
+                  className="w-full rounded border px-2.5 py-1.5 outline-none"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[var(--text-secondary)]">ID / Slug único</label>
+                <input
+                  value={extId}
+                  onChange={(e) => setExtId(e.target.value)}
+                  className="w-full rounded border px-2.5 py-1.5 font-mono outline-none"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[var(--text-secondary)]">Descripción</label>
+                <input
+                  value={extDesc}
+                  onChange={(e) => setExtDesc(e.target.value)}
+                  className="w-full rounded border px-2.5 py-1.5 outline-none"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[var(--text-secondary)]">Plantilla</label>
+                <select
+                  value={extTemplate}
+                  onChange={(e) => setExtTemplate(e.target.value as 'plugin-js' | 'skill-mcp' | 'theme-snippets')}
+                  className="w-full rounded border px-2.5 py-1.5 outline-none"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                >
+                  <option value="plugin-js">Plugin JS interactivo (API zynk.* + Ctrl+K)</option>
+                  <option value="skill-mcp">Skill IA estilo Antigravity (SKILL.md)</option>
+                  <option value="theme-snippets">Tema personalizado + Snippets JSON</option>
+                </select>
+              </div>
+
+              <button
+                disabled={creating}
+                onClick={() => void handleCreateExt()}
+                className="w-full rounded-md bg-indigo-600 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+              >
+                {creating ? 'Generando...' : 'Crear extensión y probarla'}
+              </button>
+            </div>
+
+            <div
+              className="space-y-3 rounded-lg border p-5 text-xs"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+            >
+              <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                <FileCode2 className="h-4 w-4 text-emerald-400" />
+                SDK rápido `zynk.*` para creadores
+              </div>
+              <p className="text-[var(--text-secondary)]">
+                Cualquier usuario puede programar extensiones limpias sin depender de VS Code. Al crear una extensión se guarda en <code>~/.zynkide/extensions/</code> (o en el navegador en modo Web) y luego puedes publicarla al Marketplace en la pestaña <strong>Instaladas</strong>.
+              </p>
+              <pre
+                className="overflow-x-auto rounded border p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]"
+                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+              >{`export function activate(zynk) {
+  zynk.commands.register({
+    id: 'mi-comando',
+    title: 'Formatear archivo',
+    run: () => {
+      const f = zynk.editor.getActiveFile();
+      zynk.editor.setContent(f.content.trim() + '\\n');
+      zynk.ui.showToast('success', 'Listo!');
+    }
+  });
+}`}</pre>
             </div>
           </div>
         )}

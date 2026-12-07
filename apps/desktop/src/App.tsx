@@ -9,6 +9,8 @@ import { ExtensionsView } from './features/extensions/ExtensionsView';
 import { LearnView } from './features/learn/LearnView';
 import { SocialView } from './features/social/SocialView';
 import { CommandPalette } from './components/CommandPalette';
+import { QuickFileOpenModal } from './components/QuickFileOpenModal';
+import { GitCloneModal } from './components/GitCloneModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ToastStack } from './components/ToastStack';
 
@@ -18,9 +20,11 @@ export function App() {
     learnSubView,
     initRuntime,
     setCommandPaletteOpen,
+    setQuickOpenOpen,
     setSettingsOpen,
     toggleConsole,
     toggleZenMode,
+    toggleEditorRightPanel,
     runCurrentMissionCode,
     runCurrentWorkspaceFile,
     saveCurrentWorkspaceFile,
@@ -60,6 +64,12 @@ export function App() {
       if (key === 'k') {
         e.preventDefault();
         setCommandPaletteOpen(true);
+      } else if (key === 'p') {
+        e.preventDefault();
+        setQuickOpenOpen(true);
+      } else if (key === 'i') {
+        e.preventDefault();
+        toggleEditorRightPanel();
       } else if (e.key === ',') {
         e.preventDefault();
         setSettingsOpen(true);
@@ -92,9 +102,11 @@ export function App() {
     view,
     learnSubView,
     setCommandPaletteOpen,
+    setQuickOpenOpen,
     setSettingsOpen,
     toggleConsole,
     toggleZenMode,
+    toggleEditorRightPanel,
     runCurrentMissionCode,
     runCurrentWorkspaceFile,
     saveCurrentWorkspaceFile,
@@ -121,6 +133,8 @@ export function App() {
 
       <StatusBar />
       <CommandPalette />
+      <QuickFileOpenModal />
+      <GitCloneModal />
       <SettingsModal />
       <ToastStack />
     </div>

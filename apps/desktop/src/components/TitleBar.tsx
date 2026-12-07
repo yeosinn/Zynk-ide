@@ -3,11 +3,14 @@ import {
   BookOpen,
   Code2,
   Copy,
+  EyeOff,
   FlaskConical,
+  GitFork,
   Minus,
   Play,
   Save,
   Search,
+  Sparkles,
   Square,
   Users,
   X,
@@ -20,6 +23,8 @@ export function TitleBar() {
     view,
     learnSubView,
     isRunning,
+    pureCodeMode,
+    editorRightOpen,
     workspaceRoot,
     workspaceActiveFile,
     workspaceFileContents,
@@ -27,6 +32,8 @@ export function TitleBar() {
     setView,
     setLearnSubView,
     setCommandPaletteOpen,
+    setGitCloneOpen,
+    toggleEditorRightPanel,
     runCurrentMissionCode,
     runCurrentMissionTests,
     runCurrentWorkspaceFile,
@@ -208,6 +215,43 @@ export function TitleBar() {
 
       {/* Right: Contextual Actions + Native-style Window Controls */}
       <div className="flex h-full items-center">
+        {view === 'editor' && (
+          <div className="mr-2 flex items-center gap-1">
+            <button
+              onClick={() => setGitCloneOpen(true)}
+              className="flex h-6 items-center gap-1 rounded px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+              title="Clonar repositorio de GitHub"
+            >
+              <GitFork className="h-3 w-3" />
+              <span className="hidden md:inline">Clonar</span>
+            </button>
+
+            <button
+              onClick={toggleEditorRightPanel}
+              className={`flex h-6 items-center gap-1 rounded px-2 text-[11px] transition hover:bg-white/[0.06] ${
+                pureCodeMode
+                  ? 'text-[var(--text-muted)]'
+                  : editorRightOpen
+                    ? 'bg-indigo-500/15 text-indigo-300'
+                    : 'text-[var(--text-secondary)]'
+              }`}
+              title="Mostrar / ocultar Agente IA (Ctrl+I)"
+            >
+              {pureCodeMode ? (
+                <>
+                  <EyeOff className="h-3 w-3" />
+                  <span className="hidden sm:inline">Sin IA</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3 w-3" />
+                  <span className="hidden sm:inline">{editorRightOpen ? 'IA' : 'Mostrar IA'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
         {view === 'learn' && learnSubView === 'studio' && (
           <div className="mr-2 flex items-center gap-1">
             <button

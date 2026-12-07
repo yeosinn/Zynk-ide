@@ -8,6 +8,7 @@ export function HintsPanel() {
   const unlockedCount = useZynkStore((s) => s.unlockedHintsByMission[mission.id] ?? 0);
   const unlockNextHint = useZynkStore((s) => s.unlockNextHint);
   const aiConfig = useZynkStore((s) => s.aiConfig);
+  const pureCodeMode = useZynkStore((s) => s.pureCodeMode);
   const filesByMission = useZynkStore((s) => s.filesByMission);
   const consoleEntries = useZynkStore((s) => s.consoleEntries);
   const setSettingsOpen = useZynkStore((s) => s.setSettingsOpen);
@@ -103,66 +104,68 @@ export function HintsPanel() {
           )}
         </div>
 
-        <div
-          className="space-y-2.5 border-t pt-3"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              <Sparkles className="h-3 w-3 text-indigo-400" />
-              Tutor Socrático IA
-            </span>
-            <button
-              onClick={() => setSettingsOpen(true)}
-              className="text-[10.5px] text-indigo-400 hover:underline"
-            >
-              {aiConfig.provider === 'none' ? 'Configurar' : aiConfig.provider}
-            </button>
-          </div>
-
-          {messages.length > 0 && (
-            <div className="max-h-44 space-y-2 overflow-y-auto">
-              {messages.map((m, i) => (
-                <div
-                  key={i}
-                  className={`rounded-md px-2.5 py-2 text-[11.5px] leading-relaxed ${
-                    m.role === 'user'
-                      ? 'bg-indigo-500/15 text-[var(--text-primary)]'
-                      : 'border border-[var(--border-hairline)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {m.content}
-                </div>
-              ))}
-            </div>
-          )}
-
+        {!pureCodeMode && (
           <div
-            className="flex items-center gap-1.5 rounded-md border px-2 py-1"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-            }}
+            className="space-y-2.5 border-t pt-3"
+            style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <input
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleAskAi();
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                <Sparkles className="h-3 w-3 text-indigo-400" />
+                Tutor Socrático IA
+              </span>
+              <button
+                onClick={() => setSettingsOpen(true)}
+                className="text-[10.5px] text-indigo-400 hover:underline"
+              >
+                {aiConfig.provider === 'none' ? 'Configurar' : aiConfig.provider}
+              </button>
+            </div>
+
+            {messages.length > 0 && (
+              <div className="max-h-44 space-y-2 overflow-y-auto">
+                {messages.map((m, i) => (
+                  <div
+                    key={i}
+                    className={`rounded-md px-2.5 py-2 text-[11.5px] leading-relaxed ${
+                      m.role === 'user'
+                        ? 'bg-indigo-500/15 text-[var(--text-primary)]'
+                        : 'border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {m.content}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div
+              className="flex items-center gap-1.5 rounded-md border px-2 py-1"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
               }}
-              placeholder="¿Qué no entiendes de este error?"
-              className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
-            />
-            <button
-              onClick={() => void handleAskAi()}
-              disabled={asking}
-              className="rounded p-1 text-indigo-400 transition hover:bg-indigo-500/15 disabled:opacity-40"
-              title="Preguntar al tutor"
             >
-              <Send className="h-3.5 w-3.5" />
-            </button>
+              <input
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleAskAi();
+                }}
+                placeholder="¿Qué no entiendes de este error?"
+                className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+              />
+              <button
+                onClick={() => void handleAskAi()}
+                disabled={asking}
+                className="rounded p-1 text-indigo-400 transition hover:bg-indigo-500/15 disabled:opacity-40"
+                title="Preguntar al tutor"
+              >
+                <Send className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

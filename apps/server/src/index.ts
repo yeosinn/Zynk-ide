@@ -4,6 +4,7 @@ import websocket from '@fastify/websocket';
 import { initDatabase, pool } from './db';
 import { registerAuthRoutes } from './routes/auth.routes';
 import { registerSocialRoutes } from './routes/social.routes';
+import { registerExtensionsRoutes } from './routes/extensions.routes';
 import { registerRealtimeRoutes } from './realtime';
 
 const PORT = Number(process.env.PORT ?? 4000);
@@ -44,6 +45,7 @@ async function bootstrap() {
 
   await registerAuthRoutes(app);
   await registerSocialRoutes(app);
+  await registerExtensionsRoutes(app);
   await registerRealtimeRoutes(app);
 
   if (pool) {

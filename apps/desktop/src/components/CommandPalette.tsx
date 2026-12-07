@@ -3,9 +3,12 @@ import {
   Blocks,
   BookOpen,
   Code2,
+  EyeOff,
+  FileSearch,
   FolderCode,
   FolderOpen,
   GitBranch,
+  GitFork,
   Maximize2,
   Palette,
   Save,
@@ -31,6 +34,8 @@ export function CommandPalette() {
     workspaceRoot,
     recentWorkspaces,
     themes,
+    extensionCommands,
+    pureCodeMode,
     setCommandPaletteOpen,
     openMission,
     openLocalFolder,
@@ -38,6 +43,10 @@ export function CommandPalette() {
     saveCurrentWorkspaceFile,
     setView,
     setIdeSidebarTab,
+    setQuickOpenOpen,
+    setGitCloneOpen,
+    toggleEditorRightPanel,
+    setPureCodeMode,
     toggleConsole,
     toggleZenMode,
     setThemeById,
@@ -48,6 +57,14 @@ export function CommandPalette() {
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   const actions: PaletteAction[] = useMemo(() => {
+    const extItems: PaletteAction[] = extensionCommands.map((cmd) => ({
+      id: `ext-${cmd.id}`,
+      label: cmd.title,
+      hint: cmd.shortcut ?? 'Ext',
+      icon: Blocks,
+      run: () => void cmd.run(),
+    }));
+
     const recentItems: PaletteAction[] = recentWorkspaces.map((w) => ({
       id: `recent-${w.path}`,
       label: `Reciente: ${w.name}`,
@@ -74,6 +91,13 @@ export function CommandPalette() {
 
     return [
       {
+        id: 'clone-github',
+        label: 'GitHub: Clonar repositorio...',
+        hint: 'Git',
+        icon: GitFork,
+        run: () => setGitCloneOpen(true),
+      },
+      {
         id: 'open-folder',
         label: 'Abrir carpeta o proyecto en el IDE...',
         hint: 'Ctrl+O',
@@ -90,11 +114,25 @@ export function CommandPalette() {
       ...(workspaceRoot
         ? [
             {
+              id: 'quick-open',
+              label: 'Ir al archivo rápido...',
+              hint: 'Ctrl+P',
+              icon: FileSearch,
+              run: () => setQuickOpenOpen(true),
+            },
+            {
               id: 'save-file',
               label: 'Guardar archivo actual',
               hint: 'Ctrl+S',
               icon: Save,
               run: () => void saveCurrentWorkspaceFile(),
+            },
+            {
+              id: 'toggle-ai',
+              label: 'Mostrar / ocultar panel Agente IA',
+              hint: 'Ctrl+I',
+              icon: Sparkles,
+              run: toggleEditorRightPanel,
             },
             {
               id: 'ide-search',
@@ -105,19 +143,27 @@ export function CommandPalette() {
             },
             {
               id: 'ide-git',
-              label: 'Ver estado Git y Diffs',
+              label: 'Ver estado Git, ramas y Diffs',
               hint: 'Git',
               icon: GitBranch,
               run: () => setIdeSidebarTab('git'),
             },
           ]
         : []),
+      {
+        id: 'pure-code',
+        label: pureCodeMode ? 'Reactivar IA en el IDE' : 'Activar Modo Puro Código (sin IA)',
+        hint: 'Enfoque',
+        icon: EyeOff,
+        run: () => setPureCodeMode(!pureCodeMode),
+      },
+      ...extItems,
       ...recentItems,
       { id: 'nav-ide', label: 'Ir al IDE principal', icon: FolderCode, run: () => setView('editor') },
+      { id: 'nav-ext', label: 'Ir a Extensiones & Marketplace', icon: Blocks, run: () => setView('extensions') },
       { id: 'nav-learn', label: 'Ir al apartado Aprender', icon: BookOpen, run: () => setView('learn') },
-      { id: 'nav-ext', label: 'Ir a Temas, Skills & MCP', icon: Blocks, run: () => setView('extensions') },
       { id: 'nav-social', label: 'Ir a Comunidad & Collab', icon: Users, run: () => setView('social') },
-      { id: 'open-settings', label: 'Abrir Ajustes (IA, MCP y Servidor)', hint: 'Ctrl+,', icon: Settings, run: () => setSettingsOpen(true) },
+      { id: 'open-settings', label: 'Abrir Ajustes (IA, Iconos y Servidor)', hint: 'Ctrl+,', icon: Settings, run: () => setSettingsOpen(true) },
       { id: 'toggle-console', label: 'Mostrar / ocultar Terminal PTY', hint: 'Ctrl+J', icon: Terminal, run: toggleConsole },
       { id: 'toggle-zen', label: 'Alternar Modo Zen', hint: 'Ctrl+\\', icon: Maximize2, run: toggleZenMode },
       ...themeItems,
@@ -127,12 +173,18 @@ export function CommandPalette() {
     workspaceRoot,
     recentWorkspaces,
     themes,
+    extensionCommands,
+    pureCodeMode,
     openMission,
     openLocalFolder,
     openDemoWorkspace,
     saveCurrentWorkspaceFile,
     setView,
     setIdeSidebarTab,
+    setQuickOpenOpen,
+    setGitCloneOpen,
+    toggleEditorRightPanel,
+    setPureCodeMode,
     setSettingsOpen,
     toggleConsole,
     toggleZenMode,
@@ -196,7 +248,7 @@ export function CommandPalette() {
                 setCommandPaletteOpen(false);
               }
             }}
-            placeholder="Buscar misión, tema o comando..."
+            placeholder="Comando, extensión, tema o misión..."
             className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
           />
           <kbd className="font-mono text-[10px] text-[var(--text-muted)]">ESC</kbd>

@@ -9,8 +9,12 @@ export function SettingsModal() {
     settingsOpen,
     serverUrl,
     aiConfig,
+    iconStyle,
+    pureCodeMode,
     appInfo,
     setSettingsOpen,
+    setIconStyle,
+    setPureCodeMode,
     saveServerUrl,
     saveAiConfig,
     pushToast,
@@ -176,6 +180,38 @@ export function SettingsModal() {
                 )}
               </div>
             )}
+          </div>
+
+          <div
+            className="grid grid-cols-2 gap-3 border-t pt-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Iconos de archivos
+              </label>
+              <select
+                value={iconStyle}
+                onChange={(e) => setIconStyle(e.target.value as 'colored' | 'mono')}
+                className="w-full rounded-md border px-2.5 py-1.5 text-xs outline-none"
+                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+              >
+                <option value="colored">A color (por lenguaje)</option>
+                <option value="mono">Monocromo minimalista</option>
+              </select>
+            </div>
+
+            <div className="flex flex-col justify-end pb-1">
+              <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  checked={pureCodeMode}
+                  onChange={(e) => setPureCodeMode(e.target.checked)}
+                  className="accent-indigo-500"
+                />
+                Modo Puro Código (sin IA)
+              </label>
+            </div>
           </div>
 
           <div

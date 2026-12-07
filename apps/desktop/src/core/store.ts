@@ -3,9 +3,15 @@ import type {
   AchievementItem,
   AiTutorConfig,
   ConsoleEntry,
+  CodeSnippetFile,
   FriendRecord,
   FriendSolution,
+  GitBranchList,
   GitSummary,
+  GlobalSkillEntry,
+  InstalledZynkExtension,
+  LspServerProbe,
+  MarketplaceExtensionRecord,
   McpServerSummary,
   MissionTestCase,
   PresenceUser,
@@ -29,6 +35,7 @@ import {
   registerWorkspaceSnippets,
   syncWorkspaceContextToMonaco,
 } from './monacoSetup';
+import { activateZynkExtensions, type ExtensionRegisteredCommand } from './extensionHost';
 import { VIRTUAL_DEMO_ROOT } from './virtualWorkspace';
 import {
   createProjectFromTemplate,
@@ -42,14 +49,26 @@ import {
   dbSaveMissionProgress,
   dbSaveSetting,
   deleteWorkspaceEntry,
+  extCreateScaffold,
+  extInstallPackage,
+  extListInstalled,
+  extScanGlobalAntigravity,
+  extUninstallPackage,
   getAppInfo,
+  gitCheckoutBranch,
+  gitCloneRepo,
   gitFileDiff,
   gitInitAndCommit,
+  gitListBranches,
+  gitPullRepo,
+  gitPushRepo,
+  gitStageFile,
   gitWorkspaceStatus,
   listWorkspaceTree,
   loadWebSetting,
   loadWorkspaceSnippets,
   loadWorkspaceTsContext,
+  lspDetectServers,
   mcpListServers,
   pickWorkspaceFolder,
   readWorkspaceFile,
@@ -62,6 +81,7 @@ import {
   searchWorkspaceFiles,
   startLongProcess,
   stopLongProcess,
+  tmSaveSnapshot,
   writeWorkspaceFile,
   type AppInfo,
 } from './bridge';
@@ -69,13 +89,17 @@ import {
   acceptFriendRequest,
   connectPresenceSocket,
   createSnippet,
+  deleteMarketplaceExtension,
+  downloadMarketplaceExtension,
   fetchAchievements,
   fetchFriends,
   fetchFriendSolutions,
+  fetchMarketplaceExtensions,
   fetchMe,
   fetchSnippetBySlug,
   fetchSnippetFeed,
   loginAccount,
+  publishMarketplaceExtension,
   registerAccount,
   removeFriend,
   sendFriendRequest,
@@ -124,7 +148,10 @@ interface ZynkStore {
   appInfo: AppInfo | null;
   settingsOpen: boolean;
 
-  // Editor telemetry for StatusBar
+  // Editor & IDE customization telemetry
+  iconStyle: 'colored' | 'mono';
+  pureCodeMode: boolean;
+  aiPanelWidth: number;
   cursorPosition: { line: number; column: number };
   diagnostics: { errors: number; warnings: number };
 
@@ -148,21 +175,36 @@ interface ZynkStore {
   workspaceTree: WorkspaceTreeEntry[];
   workspaceOpenFiles: string[];
   workspaceActiveFile: string | null;
+  workspaceSplitFile: string | null;
   workspaceFileContents: Record<string, string>;
   workspaceSavedContents: Record<string, string>;
+  workspaceScripts: { name: string; command: string; source: 'npm' | 'cargo' }[];
   pendingRevealLocation: { filePath: string; line: number; column: number } | null;
   searchQuery: string;
   searchCaseSensitive: boolean;
   searchResults: WorkspaceSearchMatch[];
   gitSummary: GitSummary | null;
+  gitBranches: GitBranchList | null;
   gitDiffPreview: { filePath: string; original: string; current: string } | null;
   processRunning: boolean;
   editorRightOpen: boolean;
   lastAiRollback: { filePath: string; previousContent: string } | null;
+  quickOpenOpen: boolean;
+  gitCloneOpen: boolean;
+  timeMachineOpen: boolean;
+  livePreviewOpen: boolean;
+  livePreviewUrl: string;
+  workspaceCollabRoomId: string | null;
 
-  // Extensions, Skills & MCP
+  // Extensions, Marketplace, Skills & MCP
   workspaceExtensions: WorkspaceExtensionsScan | null;
   activeSkillNames: string[];
+  globalAntigravitySkills: GlobalSkillEntry[];
+  installedExtensions: InstalledZynkExtension[];
+  disabledExtensionIds: string[];
+  extensionCommands: ExtensionRegisteredCommand[];
+  marketplaceExtensions: MarketplaceExtensionRecord[];
+  lspServers: LspServerProbe[];
   mcpServers: McpServerSummary[];
   loadedSnippetsCount: number;
 
@@ -197,12 +239,21 @@ interface ZynkStore {
   initRuntime: () => Promise<void>;
   setView: (view: ActiveView) => void;
   setThemeById: (id: string) => void;
+  setIconStyle: (style: 'colored' | 'mono') => void;
+  setPureCodeMode: (enabled: boolean) => void;
+  setAiPanelWidth: (width: number) => void;
   cycleTheme: () => void;
   importVsCodeTheme: (rawJson: string) => void;
   getActiveTheme: () => ZynkThemeDefinition;
   setCursorPosition: (line: number, column: number) => void;
   setDiagnostics: (errors: number, warnings: number) => void;
   setSettingsOpen: (open: boolean) => void;
+  setQuickOpenOpen: (open: boolean) => void;
+  setGitCloneOpen: (open: boolean) => void;
+  setTimeMachineOpen: (open: boolean) => void;
+  setLivePreviewOpen: (open: boolean) => void;
+  setLivePreviewUrl: (url: string) => void;
+  setWorkspaceCollabRoomId: (roomId: string | null) => void;
   saveAiConfig: (cfg: AiTutorConfig) => Promise<void>;
   saveServerUrl: (url: string) => Promise<void>;
 
@@ -232,11 +283,19 @@ interface ZynkStore {
   deleteWorkspaceItem: (targetPath: string) => Promise<void>;
   closeWorkspaceTab: (filePath: string) => void;
   setWorkspaceActiveFile: (filePath: string) => void;
+  setWorkspaceSplitFile: (filePath: string | null) => void;
+  openInSplit: (filePath: string) => Promise<void>;
+  restoreTimeMachineVersion: (snapshotContent: string) => Promise<void>;
   clearPendingRevealLocation: () => void;
   runWorkspaceSearch: (query: string, caseSensitive?: boolean) => Promise<void>;
   openSearchMatch: (match: WorkspaceSearchMatch) => Promise<void>;
   openGitDiff: (relPath: string) => Promise<void>;
   closeGitDiff: () => void;
+  cloneGithubRepo: (urlOrSlug: string, branch?: string, shallow?: boolean) => Promise<void>;
+  pullWorkspaceGit: () => Promise<void>;
+  pushWorkspaceGit: () => Promise<void>;
+  checkoutGitBranch: (branchName: string, createNew: boolean) => Promise<void>;
+  stageWorkspaceFile: (relPath: string, stage: boolean) => Promise<void>;
   updateWorkspaceFileContent: (content: string) => void;
   saveCurrentWorkspaceFile: () => Promise<void>;
   runCurrentWorkspaceFile: () => Promise<void>;
@@ -248,6 +307,22 @@ interface ZynkStore {
   applyAiPatchToWorkspace: (newCode: string) => Promise<void>;
   rollbackLastAiPatch: () => Promise<void>;
   toggleSkillActive: (skillName: string) => void;
+
+  // Extensions Engine & Marketplace
+  reloadExtensions: (workspaceSnippetsOverride?: CodeSnippetFile[]) => Promise<void>;
+  refreshMarketplace: (query?: string, category?: string) => Promise<void>;
+  installMarketplaceExt: (slug: string) => Promise<void>;
+  uninstallInstalledExt: (slug: string) => Promise<void>;
+  toggleExtensionEnabled: (extId: string) => Promise<void>;
+  createAndOpenExtension: (params: {
+    extId: string;
+    name: string;
+    description: string;
+    templateKind: 'plugin-js' | 'skill-mcp' | 'theme-snippets';
+  }) => Promise<void>;
+  publishInstalledExt: (ext: InstalledZynkExtension) => Promise<void>;
+  removeMarketplaceExt: (slug: string) => Promise<void>;
+  probeLspServers: () => Promise<void>;
 
   // Social & Collab
   loginSocial: (login: string, password: string) => Promise<void>;
@@ -291,6 +366,9 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   appInfo: null,
   settingsOpen: false,
 
+  iconStyle: 'colored',
+  pureCodeMode: false,
+  aiPanelWidth: 320,
   cursorPosition: { line: 1, column: 1 },
   diagnostics: { errors: 0, warnings: 0 },
 
@@ -310,20 +388,35 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   workspaceTree: [],
   workspaceOpenFiles: [],
   workspaceActiveFile: null,
+  workspaceSplitFile: null,
   workspaceFileContents: {},
   workspaceSavedContents: {},
+  workspaceScripts: [],
   pendingRevealLocation: null,
   searchQuery: '',
   searchCaseSensitive: false,
   searchResults: [],
   gitSummary: null,
+  gitBranches: null,
   gitDiffPreview: null,
   processRunning: false,
   editorRightOpen: true,
   lastAiRollback: null,
+  quickOpenOpen: false,
+  gitCloneOpen: false,
+  timeMachineOpen: false,
+  livePreviewOpen: false,
+  livePreviewUrl: 'http://localhost:4100',
+  workspaceCollabRoomId: null,
 
   workspaceExtensions: null,
   activeSkillNames: [],
+  globalAntigravitySkills: [],
+  installedExtensions: [],
+  disabledExtensionIds: [],
+  extensionCommands: [],
+  marketplaceExtensions: [],
+  lspServers: [],
   mcpServers: [],
   loadedSnippetsCount: 0,
 
@@ -360,10 +453,12 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   toasts: [],
 
   initRuntime: async () => {
-    const [info, snap, recent] = await Promise.all([
+    const [info, snap, recent, globalSkills, lsp] = await Promise.all([
       getAppInfo(),
       dbLoadSnapshot(),
       dbListRecentWorkspaces().catch(() => []),
+      extScanGlobalAntigravity().catch(() => []),
+      lspDetectServers().catch(() => []),
     ]);
 
     if (snap) {
@@ -381,6 +476,15 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         }
       }
 
+      let disabledExts: string[] = [];
+      if (snap.settings.disabled_exts) {
+        try {
+          disabledExts = JSON.parse(snap.settings.disabled_exts) as string[];
+        } catch {
+          // ignore
+        }
+      }
+
       let parsedUser: ServerUser | null = null;
       if (snap.userJson) {
         try {
@@ -393,7 +497,13 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       set({
         appInfo: info,
         recentWorkspaces: recent,
+        globalAntigravitySkills: globalSkills,
+        lspServers: lsp,
         themeId: foundTheme.id,
+        iconStyle: snap.settings.icon_style === 'mono' ? 'mono' : 'colored',
+        pureCodeMode: snap.settings.pure_code_mode === 'true',
+        editorRightOpen: snap.settings.ai_panel_open !== 'false',
+        disabledExtensionIds: disabledExts,
         xp: snap.xp,
         currentStreak: snap.currentStreak,
         completedMissionIds: snap.completedMissionIds,
@@ -425,13 +535,32 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         }
       }
 
+      let webDisabled: string[] = [];
+      const savedDisabled = loadWebSetting('disabled_exts');
+      if (savedDisabled) {
+        try {
+          webDisabled = JSON.parse(savedDisabled) as string[];
+        } catch {
+          // ignore
+        }
+      }
+
       set({
         appInfo: info,
         recentWorkspaces: recent,
+        globalAntigravitySkills: globalSkills,
+        lspServers: lsp,
         themeId: webTheme.id,
+        iconStyle: loadWebSetting('icon_style') === 'mono' ? 'mono' : 'colored',
+        pureCodeMode: loadWebSetting('pure_code_mode') === 'true',
+        editorRightOpen: loadWebSetting('ai_panel_open') !== 'false',
+        disabledExtensionIds: webDisabled,
         aiConfig: webAi,
       });
     }
+
+    await get().reloadExtensions();
+    void get().refreshMarketplace();
   },
 
   setView: (view) => {
@@ -456,6 +585,25 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     void dbSaveSetting('theme_id', found.id);
   },
 
+  setIconStyle: (style) => {
+    set({ iconStyle: style });
+    void dbSaveSetting('icon_style', style);
+  },
+
+  setPureCodeMode: (enabled) => {
+    set({
+      pureCodeMode: enabled,
+      editorRightOpen: !enabled,
+    });
+    void dbSaveSetting('pure_code_mode', String(enabled));
+    void dbSaveSetting('ai_panel_open', String(!enabled));
+    get().pushToast('info', enabled ? 'Modo Puro Código (sin IA) activado' : 'Asistente IA reactivado');
+  },
+
+  setAiPanelWidth: (width) => {
+    set({ aiPanelWidth: Math.min(560, Math.max(250, width)) });
+  },
+
   cycleTheme: () => {
     const { themes, themeId, setThemeById, pushToast } = get();
     const idx = themes.findIndex((t) => t.id === themeId);
@@ -469,10 +617,13 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       const custom = parseVsCodeThemeJson(rawJson);
       registerMonacoTheme(custom);
       applyThemeCss(custom);
-      set((s) => ({ themes: [...s.themes, custom], themeId: custom.id }));
-      get().pushToast('success', `Tema VS Code importado: ${custom.name}`);
+      set((s) => ({
+        themes: [...s.themes.filter((t) => t.id !== custom.id), custom],
+        themeId: custom.id,
+      }));
+      get().pushToast('success', `Tema JSON importado: ${custom.name}`);
     } catch {
-      get().pushToast('error', 'JSON de tema VS Code inválido');
+      get().pushToast('error', 'JSON de tema inválido');
     }
   },
 
@@ -484,6 +635,12 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   setCursorPosition: (line, column) => set({ cursorPosition: { line, column } }),
   setDiagnostics: (errors, warnings) => set({ diagnostics: { errors, warnings } }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setQuickOpenOpen: (open) => set({ quickOpenOpen: open }),
+  setGitCloneOpen: (open) => set({ gitCloneOpen: open }),
+  setTimeMachineOpen: (open) => set({ timeMachineOpen: open }),
+  setLivePreviewOpen: (open) => set({ livePreviewOpen: open }),
+  setLivePreviewUrl: (url) => set({ livePreviewUrl: url }),
+  setWorkspaceCollabRoomId: (roomId) => set({ workspaceCollabRoomId: roomId }),
 
   saveAiConfig: async (cfg) => {
     set({ aiConfig: cfg });
@@ -714,14 +871,19 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       workspaceTree: [],
       workspaceOpenFiles: [],
       workspaceActiveFile: null,
+      workspaceSplitFile: null,
       workspaceFileContents: {},
       workspaceSavedContents: {},
+      workspaceScripts: [],
       gitSummary: null,
+      gitBranches: null,
       gitDiffPreview: null,
       searchResults: [],
       workspaceExtensions: null,
       mcpServers: [],
       loadedSnippetsCount: 0,
+      livePreviewOpen: false,
+      workspaceCollabRoomId: null,
     }),
 
   removeRecentWorkspace: async (path) => {
@@ -735,19 +897,45 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       const folder = explicitPath ?? (await pickWorkspaceFolder());
       if (!folder) return;
       const folderName =
-        folder === VIRTUAL_DEMO_ROOT ? 'Zynk Starter (Demo Web)' : folder.split(/[/\\]/).pop() || folder;
+        folder === VIRTUAL_DEMO_ROOT
+          ? 'Zynk Starter (Demo Web)'
+          : folder.startsWith('virtual://')
+            ? folder.slice('virtual://'.length)
+            : folder.split(/[/\\]/).pop() || folder;
 
-      const [tree, gitSummary, extScan, mcpServers, tsContext, snippets] = await Promise.all([
-        listWorkspaceTree(folder),
-        gitWorkspaceStatus(folder),
-        scanWorkspaceExtensions(folder),
-        mcpListServers(folder).catch(() => []),
-        loadWorkspaceTsContext(folder).catch(() => []),
-        loadWorkspaceSnippets(folder).catch(() => []),
-      ]);
+      const [tree, gitSummary, gitBranches, extScan, mcpServers, tsContext, snippets] =
+        await Promise.all([
+          listWorkspaceTree(folder),
+          gitWorkspaceStatus(folder),
+          gitListBranches(folder).catch(() => null),
+          scanWorkspaceExtensions(folder),
+          mcpListServers(folder).catch(() => []),
+          loadWorkspaceTsContext(folder).catch(() => []),
+          loadWorkspaceSnippets(folder).catch(() => []),
+        ]);
 
       syncWorkspaceContextToMonaco(tsContext);
-      const loadedSnippetsCount = registerWorkspaceSnippets(snippets);
+
+      // Extract npm scripts & Cargo shortcuts automatically
+      const scripts: { name: string; command: string; source: 'npm' | 'cargo' }[] = [];
+      const pkgCtx = tsContext.find((f) => f.path === 'package.json');
+      if (pkgCtx) {
+        try {
+          const pkg = JSON.parse(pkgCtx.content) as { scripts?: Record<string, string> };
+          for (const key of Object.keys(pkg.scripts ?? {})) {
+            scripts.push({ name: key, command: `npm run ${key}`, source: 'npm' });
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (tree.some((e) => !e.isDir && e.name === 'Cargo.toml')) {
+        scripts.push(
+          { name: 'cargo check', command: 'cargo check', source: 'cargo' },
+          { name: 'cargo run', command: 'cargo run', source: 'cargo' },
+          { name: 'cargo test', command: 'cargo test', source: 'cargo' }
+        );
+      }
 
       await dbRecordRecentWorkspace(folder, folderName).catch(() => {});
       const recent = await dbListRecentWorkspaces().catch(() => []);
@@ -760,14 +948,18 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         workspaceTree: tree,
         workspaceOpenFiles: [],
         workspaceActiveFile: null,
+        workspaceSplitFile: null,
+        workspaceScripts: scripts,
         gitSummary,
+        gitBranches,
         gitDiffPreview: null,
         searchResults: [],
         workspaceExtensions: extScan,
         activeSkillNames: extScan?.skills.map((s) => s.name) ?? [],
         mcpServers,
-        loadedSnippetsCount,
       });
+
+      await get().reloadExtensions(snippets);
 
       // Open default entry file cleanly so editor is immediately ready
       const findStarter = (entries: WorkspaceTreeEntry[]): string | null => {
@@ -818,23 +1010,47 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     const root = get().workspaceRoot;
     if (!root) return;
     try {
-      const [tree, gitSummary, extScan, mcpServers, tsContext, snippets] = await Promise.all([
-        listWorkspaceTree(root),
-        gitWorkspaceStatus(root),
-        scanWorkspaceExtensions(root),
-        mcpListServers(root).catch(() => []),
-        loadWorkspaceTsContext(root).catch(() => []),
-        loadWorkspaceSnippets(root).catch(() => []),
-      ]);
+      const [tree, gitSummary, gitBranches, extScan, mcpServers, tsContext, snippets] =
+        await Promise.all([
+          listWorkspaceTree(root),
+          gitWorkspaceStatus(root),
+          gitListBranches(root).catch(() => null),
+          scanWorkspaceExtensions(root),
+          mcpListServers(root).catch(() => []),
+          loadWorkspaceTsContext(root).catch(() => []),
+          loadWorkspaceSnippets(root).catch(() => []),
+        ]);
       syncWorkspaceContextToMonaco(tsContext);
-      const loadedSnippetsCount = registerWorkspaceSnippets(snippets);
+
+      const scripts: { name: string; command: string; source: 'npm' | 'cargo' }[] = [];
+      const pkgCtx = tsContext.find((f) => f.path === 'package.json');
+      if (pkgCtx) {
+        try {
+          const pkg = JSON.parse(pkgCtx.content) as { scripts?: Record<string, string> };
+          for (const key of Object.keys(pkg.scripts ?? {})) {
+            scripts.push({ name: key, command: `npm run ${key}`, source: 'npm' });
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (tree.some((e) => !e.isDir && e.name === 'Cargo.toml')) {
+        scripts.push(
+          { name: 'cargo check', command: 'cargo check', source: 'cargo' },
+          { name: 'cargo run', command: 'cargo run', source: 'cargo' },
+          { name: 'cargo test', command: 'cargo test', source: 'cargo' }
+        );
+      }
+
       set({
         workspaceTree: tree,
+        workspaceScripts: scripts,
         gitSummary,
+        gitBranches,
         workspaceExtensions: extScan,
         mcpServers,
-        loadedSnippetsCount,
       });
+      await get().reloadExtensions(snippets);
     } catch (err) {
       get().pushToast('error', String(err));
     }
@@ -898,6 +1114,42 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }),
 
   setWorkspaceActiveFile: (filePath) => set({ workspaceActiveFile: filePath, gitDiffPreview: null }),
+
+  setWorkspaceSplitFile: (filePath) => set({ workspaceSplitFile: filePath }),
+
+  openInSplit: async (filePath) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    if (!(filePath in get().workspaceFileContents)) {
+      try {
+        const content = await readWorkspaceFile(root, filePath);
+        set((s) => ({
+          workspaceFileContents: { ...s.workspaceFileContents, [filePath]: content },
+          workspaceSavedContents: { ...s.workspaceSavedContents, [filePath]: content },
+          workspaceSplitFile: filePath,
+        }));
+      } catch (err) {
+        get().pushToast('error', String(err));
+        return;
+      }
+    } else {
+      set({ workspaceSplitFile: filePath });
+    }
+  },
+
+  restoreTimeMachineVersion: async (snapshotContent) => {
+    const s = get();
+    if (!s.workspaceRoot || !s.workspaceActiveFile) return;
+    const prev = s.workspaceFileContents[s.workspaceActiveFile] ?? '';
+    await tmSaveSnapshot(s.workspaceRoot, s.workspaceActiveFile, prev, 'antes de restaurar');
+    await writeWorkspaceFile(s.workspaceRoot, s.workspaceActiveFile, snapshotContent);
+    set((state) => ({
+      timeMachineOpen: false,
+      workspaceFileContents: { ...state.workspaceFileContents, [s.workspaceActiveFile!]: snapshotContent },
+      workspaceSavedContents: { ...state.workspaceSavedContents, [s.workspaceActiveFile!]: snapshotContent },
+    }));
+    get().pushToast('success', 'Versión restaurada desde Time Machine');
+  },
 
   clearPendingRevealLocation: () => set({ pendingRevealLocation: null }),
 
@@ -963,6 +1215,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     if (content === undefined) return;
     try {
       await writeWorkspaceFile(s.workspaceRoot, s.workspaceActiveFile, content);
+      void tmSaveSnapshot(s.workspaceRoot, s.workspaceActiveFile, content, 'guardado (Ctrl+S)');
       set((state) => ({
         workspaceSavedContents: {
           ...state.workspaceSavedContents,
@@ -1062,6 +1315,60 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       ].slice(-120),
     })),
 
+  cloneGithubRepo: async (urlOrSlug, branch, shallow = true) => {
+    const clonedPath = await gitCloneRepo(urlOrSlug, null, branch, shallow);
+    set({ gitCloneOpen: false });
+    await get().openLocalFolder(clonedPath);
+    get().pushToast('success', `Repositorio abierto: ${clonedPath.split(/[/\\]/).pop()}`);
+  },
+
+  pullWorkspaceGit: async () => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      const msg = await gitPullRepo(root);
+      await get().refreshWorkspaceTree();
+      get().pushToast('success', msg.slice(0, 120));
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  pushWorkspaceGit: async () => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      const msg = await gitPushRepo(root);
+      await get().refreshWorkspaceTree();
+      get().pushToast('success', msg.slice(0, 120));
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  checkoutGitBranch: async (branchName, createNew) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      const active = await gitCheckoutBranch(root, branchName, createNew);
+      await get().refreshWorkspaceTree();
+      get().pushToast('success', `Rama activa: ${active}`);
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  stageWorkspaceFile: async (relPath, stage) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      await gitStageFile(root, relPath, stage);
+      await get().refreshWorkspaceTree();
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
   commitWorkspaceGit: async (message) => {
     const root = get().workspaceRoot;
     if (!root) return;
@@ -1074,7 +1381,17 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
   },
 
-  toggleEditorRightPanel: () => set((s) => ({ editorRightOpen: !s.editorRightOpen })),
+  toggleEditorRightPanel: () =>
+    set((s) => {
+      if (s.pureCodeMode) {
+        void dbSaveSetting('pure_code_mode', 'false');
+        void dbSaveSetting('ai_panel_open', 'true');
+        return { pureCodeMode: false, editorRightOpen: true };
+      }
+      const next = !s.editorRightOpen;
+      void dbSaveSetting('ai_panel_open', String(next));
+      return { editorRightOpen: next };
+    }),
 
   applyAiPatchToWorkspace: async (newCode) => {
     const s = get();
@@ -1082,6 +1399,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     const prev = s.workspaceFileContents[s.workspaceActiveFile] ?? '';
     try {
       await saveAiCheckpoint(s.workspaceRoot, s.workspaceActiveFile, prev);
+      void tmSaveSnapshot(s.workspaceRoot, s.workspaceActiveFile, prev, 'antes de parche IA');
       await writeWorkspaceFile(s.workspaceRoot, s.workspaceActiveFile, newCode);
       set((state) => ({
         lastAiRollback: { filePath: s.workspaceActiveFile!, previousContent: prev },
@@ -1119,6 +1437,148 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         ? s.activeSkillNames.filter((n) => n !== skillName)
         : [...s.activeSkillNames, skillName],
     })),
+
+  reloadExtensions: async (workspaceSnippetsOverride?: CodeSnippetFile[]) => {
+    const s = get();
+    try {
+      const [installed, globalSkills] = await Promise.all([
+        extListInstalled(s.workspaceRoot).catch(() => []),
+        extScanGlobalAntigravity().catch(() => []),
+      ]);
+
+      const hostResult = activateZynkExtensions(installed, s.disabledExtensionIds, {
+        getActiveFile: () => {
+          const st = get();
+          if (!st.workspaceActiveFile) return null;
+          return {
+            path: st.workspaceActiveFile,
+            name: st.workspaceActiveFile.split(/[/\\]/).pop() ?? st.workspaceActiveFile,
+            content: st.workspaceFileContents[st.workspaceActiveFile] ?? '',
+          };
+        },
+        setActiveContent: (content) => get().updateWorkspaceFileContent(content),
+        listFiles: () => Object.keys(get().workspaceFileContents),
+        showToast: (tone, msg) => get().pushToast(tone, msg),
+        runTask: (cmd) => void get().execTerminalCommand(cmd),
+      });
+
+      const wsSnippets =
+        workspaceSnippetsOverride ??
+        (s.workspaceRoot ? await loadWorkspaceSnippets(s.workspaceRoot).catch(() => []) : []);
+      const snippetCount = registerWorkspaceSnippets([...wsSnippets, ...hostResult.contributedSnippets]);
+
+      const mergedThemes = [
+        ...BUILTIN_THEMES,
+        ...hostResult.contributedThemes,
+        ...s.themes.filter((t) => t.id.startsWith('custom-')),
+      ];
+
+      set({
+        installedExtensions: installed,
+        globalAntigravitySkills: globalSkills,
+        extensionCommands: hostResult.commands,
+        loadedSnippetsCount: snippetCount,
+        themes: mergedThemes,
+      });
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  refreshMarketplace: async (query = '', category = 'all') => {
+    try {
+      const res = await fetchMarketplaceExtensions(get().serverUrl, query, category);
+      set({ marketplaceExtensions: res.extensions });
+    } catch {
+      // ignore if offline
+    }
+  },
+
+  installMarketplaceExt: async (slug) => {
+    try {
+      const res = await downloadMarketplaceExtension(get().serverUrl, slug);
+      await extInstallPackage(res.extension.slug, res.extension.files_json ?? {});
+      await get().reloadExtensions();
+      void get().refreshMarketplace();
+      get().pushToast('success', `Extensión instalada: ${res.extension.name}`);
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  uninstallInstalledExt: async (slug) => {
+    try {
+      await extUninstallPackage(slug);
+      await get().reloadExtensions();
+      get().pushToast('info', `Extensión desinstalada: ${slug}`);
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  toggleExtensionEnabled: async (extId) => {
+    const prev = get().disabledExtensionIds;
+    const next = prev.includes(extId) ? prev.filter((id) => id !== extId) : [...prev, extId];
+    set({ disabledExtensionIds: next });
+    void dbSaveSetting('disabled_exts', JSON.stringify(next));
+    await get().reloadExtensions();
+  },
+
+  createAndOpenExtension: async (params) => {
+    const user = get().currentUser;
+    const dir = await extCreateScaffold({
+      extId: params.extId,
+      name: params.name,
+      author: user?.username ?? 'local-dev',
+      description: params.description,
+      templateKind: params.templateKind,
+    });
+    await get().reloadExtensions();
+    if (!dir.startsWith('web://')) {
+      await get().openLocalFolder(dir);
+    }
+    get().pushToast('success', `Extensión creada: ${params.name}`);
+  },
+
+  publishInstalledExt: async (ext) => {
+    const { serverUrl, authToken, pushToast } = get();
+    if (!authToken) {
+      pushToast('error', 'Inicia sesión en Social para publicar en el Marketplace');
+      return;
+    }
+    try {
+      await publishMarketplaceExtension(serverUrl, authToken, {
+        slug: ext.manifest.id,
+        name: ext.manifest.name,
+        version: ext.manifest.version,
+        description: ext.manifest.description,
+        category: ext.manifest.category || 'commands',
+        manifest: ext.manifest,
+        files: ext.files,
+      });
+      await get().refreshMarketplace();
+      pushToast('success', `Publicada en Marketplace: ${ext.manifest.name}`);
+    } catch (err) {
+      pushToast('error', String(err));
+    }
+  },
+
+  removeMarketplaceExt: async (slug) => {
+    const { serverUrl, authToken, pushToast } = get();
+    if (!authToken) return;
+    try {
+      await deleteMarketplaceExtension(serverUrl, authToken, slug);
+      await get().refreshMarketplace();
+      pushToast('info', 'Extensión eliminada del Marketplace');
+    } catch (err) {
+      pushToast('error', String(err));
+    }
+  },
+
+  probeLspServers: async () => {
+    const probes = await lspDetectServers().catch(() => []);
+    set({ lspServers: probes });
+  },
 
   // ============== SOCIAL & CLOUD ==============
   loginSocial: async (login, password) => {

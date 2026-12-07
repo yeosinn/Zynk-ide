@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { WorkspaceTreeEntry } from '@zynkide/shared';
-import { Check, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react';
+import { Check, EyeOff, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react';
 import { runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
 import { useZynkStore } from '../../core/store';
 import { ZynkDiffViewer } from '../../components/ZynkMonacoEditor';
@@ -16,6 +16,9 @@ function flattenWorkspacePaths(entries: WorkspaceTreeEntry[], acc: string[] = []
 export function AiAgentPanel() {
   const {
     aiConfig,
+    aiPanelWidth,
+    editorRightOpen,
+    pureCodeMode,
     workspaceTree,
     workspaceActiveFile,
     workspaceFileContents,
@@ -24,6 +27,9 @@ export function AiAgentPanel() {
     activeSkillNames,
     lastAiRollback,
     setSettingsOpen,
+    setAiPanelWidth,
+    toggleEditorRightPanel,
+    setPureCodeMode,
     applyAiPatchToWorkspace,
     rollbackLastAiPatch,
     pushToast,
@@ -39,8 +45,27 @@ export function AiAgentPanel() {
   } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  if (pureCodeMode || !editorRightOpen) return null;
+
   const activeSkills =
     workspaceExtensions?.skills.filter((s) => activeSkillNames.includes(s.name)) ?? [];
+
+  const startResize = (startEvt: React.MouseEvent) => {
+    startEvt.preventDefault();
+    const startX = startEvt.clientX;
+    const initialW = aiPanelWidth;
+
+    const onMove = (moveEvt: MouseEvent) => {
+      const delta = startX - moveEvt.clientX;
+      setAiPanelWidth(initialW + delta);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   const handleSend = async () => {
     const q = prompt.trim();
@@ -98,12 +123,20 @@ export function AiAgentPanel() {
 
   return (
     <aside
-      className="flex w-80 shrink-0 flex-col border-l"
+      className="relative flex shrink-0 flex-col border-l"
       style={{
+        width: `${aiPanelWidth}px`,
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-hairline)',
       }}
     >
+      {/* Drag Resize Handle */}
+      <div
+        onMouseDown={startResize}
+        className="absolute -left-[2px] top-0 z-20 h-full w-1 cursor-col-resize transition hover:bg-indigo-500/60"
+        title="Arrastrar para redimensionar"
+      />
+
       <div
         className="flex h-9 shrink-0 items-center justify-between border-b px-3"
         style={{ borderColor: 'var(--border-hairline)' }}
@@ -127,7 +160,21 @@ export function AiAgentPanel() {
             onClick={() => setSettingsOpen(true)}
             className="text-[10.5px] text-indigo-400 hover:underline"
           >
-            {aiConfig.provider === 'none' ? 'Conectar IA' : aiConfig.provider}
+            {aiConfig.provider === 'none' ? 'Conectar' : aiConfig.provider}
+          </button>
+          <button
+            onClick={() => setPureCodeMode(true)}
+            className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            title="Activar Modo Puro Código (sin IA)"
+          >
+            <EyeOff className="h-3 w-3" />
+          </button>
+          <button
+            onClick={toggleEditorRightPanel}
+            className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            title="Esconder panel IA (Ctrl+I)"
+          >
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
@@ -197,14 +244,14 @@ export function AiAgentPanel() {
               Pídele al Agente que explique una función, refactorice el archivo actual o encuentre un bug.
             </p>
             <p className="text-[11px]">
-              Todo cambio de código pasa por revisión **Diff** y guarda un **Checkpoint** previo para que nunca rompa tu proyecto.
+              Pulsa <kbd className="font-mono text-[10px]">Ctrl+I</kbd> cuando quieras esconder o mostrar este panel.
             </p>
           </div>
         ) : (
           messages.map((m, i) => (
             <div
               key={i}
-              className={`rounded-md px-2.5 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
+              className={`whitespace-pre-wrap rounded-md px-2.5 py-2 text-xs leading-relaxed ${
                 m.role === 'user'
                   ? 'bg-indigo-500/15 text-[var(--text-primary)]'
                   : 'border border-[var(--border-hairline)] text-[var(--text-secondary)]'

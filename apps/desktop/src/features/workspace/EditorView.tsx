@@ -1,18 +1,25 @@
-import { useState } from 'react';
-import type { WorkspaceTreeEntry } from '@zynkide/shared';
+import { useEffect, useState } from 'react';
+import type { LspSymbolInfo, WorkspaceTreeEntry } from '@zynkide/shared';
 import {
+  ArrowDownToLine,
   ArrowLeft,
+  ArrowUpFromLine,
   BookOpen,
   ChevronDown,
   ChevronRight,
   Clock,
-  FileCode2,
+  Columns2,
+  EyeOff,
   FilePlus,
-  Folder,
+  FileSearch,
   FolderOpen,
   FolderPlus,
   GitBranch,
   GitCommitHorizontal,
+  GitFork,
+  Globe,
+  ListTree,
+  Minus,
   PanelLeft,
   PanelRight,
   Play,
@@ -23,17 +30,24 @@ import {
   Square,
   Terminal,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
-import { isTauriEnvironment } from '../../core/bridge';
+import { isTauriEnvironment, lspDocumentSymbols } from '../../core/bridge';
+import { createYjsCollabSession, type YjsCollabSession } from '../../core/apiClient';
+import { languageFromFilename } from '../../core/monacoSetup';
 import { useZynkStore } from '../../core/store';
+import { FileIcon } from '../../components/FileIcon';
 import { ZynkDiffViewer, ZynkMonacoEditor } from '../../components/ZynkMonacoEditor';
-import { TerminalDrawer } from '../runner/TerminalDrawer';
 import { NewProjectModal } from '../../components/NewProjectModal';
+import { TerminalDrawer } from '../runner/TerminalDrawer';
 import { AiAgentPanel } from '../agent/AiAgentPanel';
+import { HttpClientBanner } from './HttpClientBanner';
+import { LivePreviewPane } from './LivePreviewPane';
+import { TimeMachineModal } from './TimeMachineModal';
 
 function TreeItem({ entry, depth }: { entry: WorkspaceTreeEntry; depth: number }) {
-  const { workspaceActiveFile, openWorkspaceFile, deleteWorkspaceItem } = useZynkStore();
+  const { workspaceActiveFile, openWorkspaceFile, openInSplit, deleteWorkspaceItem } = useZynkStore();
   const [expanded, setExpanded] = useState(depth < 1);
 
   if (entry.isDir) {
@@ -50,7 +64,7 @@ function TreeItem({ entry, depth }: { entry: WorkspaceTreeEntry; depth: number }
             ) : (
               <ChevronRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
             )}
-            <Folder className="h-3.5 w-3.5 shrink-0 text-indigo-400/80" strokeWidth={1.6} />
+            <FileIcon name={entry.name} isDir expanded={expanded} />
             <span className="truncate">{entry.name}</span>
           </button>
           <button
@@ -79,13 +93,20 @@ function TreeItem({ entry, depth }: { entry: WorkspaceTreeEntry; depth: number }
     >
       <button
         onClick={() => void openWorkspaceFile(entry.path)}
-        style={{ paddingLeft: `${22 + depth * 12}px` }}
+        style={{ paddingLeft: `${20 + depth * 12}px` }}
         className={`flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-xs ${
           active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
         }`}
       >
-        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
+        <FileIcon name={entry.name} />
         <span className="truncate">{entry.name}</span>
+      </button>
+      <button
+        onClick={() => void openInSplit(entry.path)}
+        className="rounded p-0.5 text-[var(--text-muted)] opacity-0 hover:text-indigo-400 group-hover:opacity-100"
+        title="Abrir al lado (Split)"
+      >
+        <Columns2 className="h-3 w-3" />
       </button>
       <button
         onClick={() => void deleteWorkspaceItem(entry.path)}
@@ -107,18 +128,32 @@ export function EditorView() {
     workspaceTree,
     workspaceOpenFiles,
     workspaceActiveFile,
+    workspaceSplitFile,
     workspaceFileContents,
     workspaceSavedContents,
+    workspaceScripts,
     searchQuery,
     searchCaseSensitive,
     searchResults,
     gitSummary,
+    gitBranches,
     gitDiffPreview,
     processRunning,
     editorRightOpen,
+    pureCodeMode,
+    livePreviewOpen,
+    workspaceCollabRoomId,
+    serverUrl,
+    currentUser,
+    lspServers,
     setIdeSidebarTab,
     toggleLeftPanel,
     setView,
+    setQuickOpenOpen,
+    setGitCloneOpen,
+    setTimeMachineOpen,
+    setLivePreviewOpen,
+    setWorkspaceCollabRoomId,
     openLocalFolder,
     openDemoWorkspace,
     closeWorkspace,
@@ -126,29 +161,99 @@ export function EditorView() {
     refreshWorkspaceTree,
     createWorkspaceItem,
     setWorkspaceActiveFile,
+    setWorkspaceSplitFile,
     closeWorkspaceTab,
     updateWorkspaceFileContent,
     runWorkspaceSearch,
     openSearchMatch,
     openGitDiff,
     closeGitDiff,
+    pullWorkspaceGit,
+    pushWorkspaceGit,
+    checkoutGitBranch,
+    stageWorkspaceFile,
     toggleLongRunningProcess,
     commitWorkspaceGit,
     toggleEditorRightPanel,
     toggleConsole,
     setConsoleTab,
+    execTerminalCommand,
+    pushToast,
   } = useZynkStore();
 
   const [newItemMode, setNewItemMode] = useState<'file' | 'dir' | null>(null);
   const [newItemName, setNewItemName] = useState('');
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [commitMsg, setCommitMsg] = useState('chore: update from ZynkIDE');
+  const [newBranchName, setNewBranchName] = useState('');
+  const [branchCreatorOpen, setBranchCreatorOpen] = useState(false);
+  const [collabSession, setCollabSession] = useState<YjsCollabSession | null>(null);
+  const [joinRoomInput, setJoinRoomInput] = useState('');
+  const [liveSharePopover, setLiveSharePopover] = useState(false);
+  const [symbolsOpen, setSymbolsOpen] = useState(false);
+  const [symbols, setSymbols] = useState<LspSymbolInfo[]>([]);
+
+  const activeCode = workspaceActiveFile ? (workspaceFileContents[workspaceActiveFile] ?? '') : '';
+
+  useEffect(() => {
+    if (!workspaceCollabRoomId || !workspaceActiveFile) {
+      setCollabSession(null);
+      return;
+    }
+    const session = createYjsCollabSession(
+      serverUrl,
+      workspaceCollabRoomId,
+      currentUser?.username ?? 'Invitado',
+      activeCode
+    );
+    setCollabSession(session);
+    return () => {
+      session.destroy();
+    };
+  }, [workspaceCollabRoomId, workspaceActiveFile, serverUrl, currentUser?.username]);
 
   const handleCreateEntry = async () => {
     if (!newItemName.trim() || !newItemMode) return;
     await createWorkspaceItem(newItemName, newItemMode === 'dir');
     setNewItemName('');
     setNewItemMode(null);
+  };
+
+  const handleLoadSymbols = async () => {
+    if (!workspaceRoot || !workspaceActiveFile) return;
+    if (symbolsOpen) {
+      setSymbolsOpen(false);
+      return;
+    }
+    const lang = languageFromFilename(workspaceActiveFile);
+    const matchedLsp = lspServers.find((s) => s.available && s.id === lang);
+    if (!matchedLsp) {
+      // Lightweight fallback symbol scan if native LSP binary isn't installed
+      const regex = /(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const)\s+([A-Za-z0-9_]+)/g;
+      const lines = activeCode.split(/\r?\n/);
+      const quick: LspSymbolInfo[] = [];
+      lines.forEach((lineText, i) => {
+        const m = regex.exec(lineText);
+        if (m) quick.push({ name: m[1], kind: 12, line: i + 1 });
+        regex.lastIndex = 0;
+      });
+      setSymbols(quick);
+      setSymbolsOpen(true);
+      return;
+    }
+    try {
+      const list = await lspDocumentSymbols(
+        matchedLsp.command,
+        workspaceRoot,
+        workspaceActiveFile,
+        lang,
+        activeCode
+      );
+      setSymbols(list);
+      setSymbolsOpen(true);
+    } catch (err) {
+      pushToast('error', String(err));
+    }
   };
 
   if (!workspaceRoot) {
@@ -166,7 +271,7 @@ export function EditorView() {
                 ZynkIDE
               </h1>
               <p className="max-w-lg text-xs leading-relaxed text-[var(--text-secondary)]">
-                Editor minimalista con Monaco IntelliSense multi-archivo, terminal PTY interactiva, control Git con Diff, Skills (`SKILL.md`), servidores MCP y agente IA con Checkpoints.
+                Editor minimalista con iconos inteligentes, Quick Open (`Ctrl+P`), Split View, terminal PTY interactiva, clonador GitHub, Time Machine, extensiones propias `zynk.*` y agente IA ocultable (`Ctrl+I`).
               </p>
             </div>
 
@@ -183,6 +288,18 @@ export function EditorView() {
               )}
 
               <button
+                onClick={() => setGitCloneOpen(true)}
+                className="flex items-center gap-2 rounded-md border px-4 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-indigo-500/40"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-hairline)',
+                }}
+              >
+                <GitFork className="h-3.5 w-3.5 text-indigo-400" />
+                <span>Clonar repo GitHub...</span>
+              </button>
+
+              <button
                 onClick={() => void openDemoWorkspace()}
                 className={`flex items-center gap-2 rounded-md px-4 py-2 text-xs font-medium transition ${
                   isTauriEnvironment()
@@ -191,7 +308,7 @@ export function EditorView() {
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Abrir proyecto demo TypeScript</span>
+                <span>Proyecto demo TS</span>
               </button>
 
               <button
@@ -218,7 +335,7 @@ export function EditorView() {
                   className="rounded-md border px-4 py-3 text-xs text-[var(--text-muted)]"
                   style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
                 >
-                  Aún no has abierto proyectos recientes. Abre una carpeta o prueba el proyecto demo.
+                  Aún no has abierto proyectos recientes. Abre una carpeta, clona desde GitHub o prueba el proyecto demo.
                 </div>
               ) : (
                 <div
@@ -234,7 +351,7 @@ export function EditorView() {
                         onClick={() => void openLocalFolder(item.path)}
                         className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                       >
-                        <Folder className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                        <FileIcon name={item.name} isDir />
                         <span className="font-medium text-[var(--text-primary)]">{item.name}</span>
                         <span className="truncate font-mono text-[10.5px] text-[var(--text-muted)]">
                           {item.path}
@@ -287,8 +404,11 @@ export function EditorView() {
   const folderName =
     workspaceRoot === 'virtual://zynk-starter'
       ? 'zynk-starter (demo)'
-      : workspaceRoot.split(/[/\\]/).pop() ?? workspaceRoot;
-  const activeCode = workspaceActiveFile ? (workspaceFileContents[workspaceActiveFile] ?? '') : '';
+      : workspaceRoot.startsWith('virtual://')
+        ? workspaceRoot.slice('virtual://'.length)
+        : workspaceRoot.split(/[/\\]/).pop() ?? workspaceRoot;
+  const isHttpFile = Boolean(workspaceActiveFile?.toLowerCase().endsWith('.http'));
+  const splitCode = workspaceSplitFile ? (workspaceFileContents[workspaceSplitFile] ?? '') : '';
 
   return (
     <>
@@ -354,14 +474,12 @@ export function EditorView() {
                       <button onClick={() => setNewItemMode('dir')} className="rounded p-1 hover:text-[var(--text-primary)]" title="Nueva carpeta">
                         <FolderPlus className="h-3.5 w-3.5" />
                       </button>
+                      <button onClick={() => setQuickOpenOpen(true)} className="rounded p-1 hover:text-[var(--text-primary)]" title="Ir al archivo (Ctrl+P)">
+                        <FileSearch className="h-3.5 w-3.5" />
+                      </button>
                       <button onClick={() => void refreshWorkspaceTree()} className="rounded p-1 hover:text-[var(--text-primary)]" title="Actualizar">
                         <RefreshCw className="h-3 w-3" />
                       </button>
-                      {isTauriEnvironment() && (
-                        <button onClick={() => void openLocalFolder()} className="rounded p-1 hover:text-[var(--text-primary)]" title="Cambiar carpeta">
-                          <FolderOpen className="h-3 w-3" />
-                        </button>
-                      )}
                     </div>
                   </div>
 
@@ -390,6 +508,31 @@ export function EditorView() {
                       <TreeItem key={entry.path} entry={entry} depth={0} />
                     ))}
                   </div>
+
+                  {/* Detected NPM / Cargo Scripts */}
+                  {workspaceScripts.length > 0 && (
+                    <div
+                      className="border-t px-2.5 py-2"
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        Scripts detectados
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {workspaceScripts.slice(0, 6).map((sc) => (
+                          <button
+                            key={sc.command}
+                            onClick={() => void execTerminalCommand(sc.command)}
+                            className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)] hover:border-indigo-500/40 hover:text-[var(--text-primary)]"
+                            title={sc.command}
+                          >
+                            <Play className="h-2.5 w-2.5 text-emerald-400" />
+                            {sc.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -436,10 +579,13 @@ export function EditorView() {
                         className="flex w-full flex-col rounded px-2 py-1.5 text-left transition hover:bg-white/[0.05]"
                       >
                         <div className="flex w-full items-center justify-between gap-2 font-mono text-[10.5px]">
-                          <span className="truncate text-indigo-400">{hit.path}</span>
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <FileIcon name={hit.path.split('/').pop() ?? hit.path} />
+                            <span className="truncate text-indigo-400">{hit.path}</span>
+                          </span>
                           <span className="shrink-0 text-[var(--text-muted)]">:{hit.line}</span>
                         </div>
-                        <div className="truncate font-mono text-[11px] text-[var(--text-secondary)]">
+                        <div className="truncate pl-5 font-mono text-[11px] text-[var(--text-secondary)]">
                           {hit.preview}
                         </div>
                       </button>
@@ -451,19 +597,82 @@ export function EditorView() {
               {/* GIT TAB */}
               {ideSidebarTab === 'git' && (
                 <div className="flex min-h-0 flex-1 flex-col">
-                  <div className="space-y-2 border-b p-3 text-xs" style={{ borderColor: 'var(--border-hairline)' }}>
-                    <div className="flex items-center justify-between">
-                      <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                        <GitBranch className="h-3.5 w-3.5 text-indigo-400" />
-                        {gitSummary?.isRepo ? gitSummary.branch : 'Sin repositorio Git'}
+                  <div className="space-y-2.5 border-b p-3 text-xs" style={{ borderColor: 'var(--border-hairline)' }}>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="flex min-w-0 items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                        <GitBranch className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                        {gitBranches && gitBranches.branches.length > 0 ? (
+                          <select
+                            value={gitBranches.current}
+                            onChange={(e) => void checkoutGitBranch(e.target.value, false)}
+                            className="max-w-[110px] truncate bg-transparent font-mono text-[11px] outline-none"
+                          >
+                            {gitBranches.branches.map((b) => (
+                              <option key={b} value={b} className="bg-[#0e1015] text-[#f3f4f6]">
+                                {b}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="truncate">{gitSummary?.isRepo ? gitSummary.branch : 'Sin Git'}</span>
+                        )}
                       </span>
-                      <button
-                        onClick={() => void refreshWorkspaceTree()}
-                        className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                      </button>
+
+                      <div className="flex items-center gap-0.5 text-[var(--text-muted)]">
+                        <button
+                          onClick={() => setBranchCreatorOpen((v) => !v)}
+                          className="rounded p-1 hover:text-[var(--text-primary)]"
+                          title="Nueva rama"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={() => void pullWorkspaceGit()}
+                          className="rounded p-1 hover:text-[var(--text-primary)]"
+                          title="Git Pull"
+                        >
+                          <ArrowDownToLine className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={() => void pushWorkspaceGit()}
+                          className="rounded p-1 hover:text-[var(--text-primary)]"
+                          title="Git Push"
+                        >
+                          <ArrowUpFromLine className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={() => setGitCloneOpen(true)}
+                          className="rounded p-1 hover:text-[var(--text-primary)]"
+                          title="Clonar repo GitHub"
+                        >
+                          <GitFork className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
+
+                    {branchCreatorOpen && (
+                      <div className="flex gap-1">
+                        <input
+                          value={newBranchName}
+                          onChange={(e) => setNewBranchName(e.target.value)}
+                          placeholder="feat/nueva-rama"
+                          className="min-w-0 flex-1 rounded border px-2 py-1 font-mono text-[11px] outline-none"
+                          style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                        />
+                        <button
+                          onClick={() => {
+                            if (newBranchName.trim()) {
+                              void checkoutGitBranch(newBranchName.trim(), true);
+                              setNewBranchName('');
+                              setBranchCreatorOpen(false);
+                            }
+                          }}
+                          className="rounded bg-indigo-600 px-2 py-1 text-[10.5px] text-white"
+                        >
+                          Crear
+                        </button>
+                      </div>
+                    )}
 
                     <div className="flex gap-1.5">
                       <input
@@ -494,17 +703,31 @@ export function EditorView() {
                           Cambios ({gitSummary.changedFiles}) · clic para Diff
                         </div>
                         {gitSummary.summaryLines.map((line) => {
-                          const status = line.slice(0, 2).trim() || 'M';
+                          const rawStatus = line.slice(0, 2);
+                          const status = rawStatus.trim() || 'M';
                           const relPath = line.slice(3).trim();
+                          const isStaged = rawStatus[0] !== ' ' && rawStatus[0] !== '?';
                           return (
-                            <button
+                            <div
                               key={line}
-                              onClick={() => void openGitDiff(relPath)}
-                              className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left font-mono text-[11px] transition hover:bg-white/[0.05]"
+                              className="group flex items-center justify-between gap-1 rounded px-2 py-1 text-left font-mono text-[11px] transition hover:bg-white/[0.05]"
                             >
-                              <span className="truncate text-[var(--text-secondary)]">{relPath}</span>
+                              <button
+                                onClick={() => void openGitDiff(relPath)}
+                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                              >
+                                <FileIcon name={relPath.split('/').pop() ?? relPath} />
+                                <span className="truncate text-[var(--text-secondary)]">{relPath}</span>
+                              </button>
+                              <button
+                                onClick={() => void stageWorkspaceFile(relPath, !isStaged)}
+                                className="rounded p-0.5 text-[var(--text-muted)] opacity-0 hover:text-[var(--text-primary)] group-hover:opacity-100"
+                                title={isStaged ? 'Unstage' : 'Stage'}
+                              >
+                                {isStaged ? <Minus className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                              </button>
                               <span className="shrink-0 text-amber-400">{status}</span>
-                            </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -544,7 +767,7 @@ export function EditorView() {
         {/* Main Monaco Area */}
         <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <div
-            className="flex h-9 shrink-0 items-center justify-between border-b px-2"
+            className="relative flex h-9 shrink-0 items-center justify-between border-b px-2"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-hairline)',
@@ -567,12 +790,13 @@ export function EditorView() {
                   <div
                     key={filePath}
                     onClick={() => setWorkspaceActiveFile(filePath)}
-                    className={`group flex cursor-pointer items-center gap-2 rounded px-2.5 py-1 font-mono text-[11.5px] transition ${
+                    className={`group flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 font-mono text-[11.5px] transition ${
                       active
                         ? 'bg-white/[0.07] text-[var(--text-primary)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                     }`}
                   >
+                    <FileIcon name={name} />
                     <span>{name}</span>
                     {dirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
                     <button
@@ -599,56 +823,248 @@ export function EditorView() {
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {workspaceActiveFile && (
+                <>
+                  <button
+                    onClick={() => void handleLoadSymbols()}
+                    className={`rounded p-1 transition hover:text-[var(--text-primary)] ${
+                      symbolsOpen ? 'text-indigo-400' : 'text-[var(--text-muted)]'
+                    }`}
+                    title="Símbolos / Outline del archivo"
+                  >
+                    <ListTree className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() =>
+                      setWorkspaceSplitFile(
+                        workspaceSplitFile ? null : workspaceActiveFile
+                      )
+                    }
+                    className={`rounded p-1 transition hover:text-[var(--text-primary)] ${
+                      workspaceSplitFile ? 'text-indigo-400' : 'text-[var(--text-muted)]'
+                    }`}
+                    title="Dividir editor (Split View)"
+                  >
+                    <Columns2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => setTimeMachineOpen(true)}
+                    className="rounded p-1 text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+                    title="Local Time Machine (Historial de versiones)"
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+
+              <button
+                onClick={() => setLivePreviewOpen(!livePreviewOpen)}
+                className={`rounded p-1 transition hover:text-[var(--text-primary)] ${
+                  livePreviewOpen ? 'text-emerald-400' : 'text-[var(--text-muted)]'
+                }`}
+                title="Live Browser Preview (localhost / HTML)"
+              >
+                <Globe className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                onClick={() => setLiveSharePopover((v) => !v)}
+                className={`rounded p-1 transition hover:text-[var(--text-primary)] ${
+                  workspaceCollabRoomId ? 'text-emerald-400' : 'text-[var(--text-muted)]'
+                }`}
+                title="Live Share (Yjs en tiempo real)"
+              >
+                <Users className="h-3.5 w-3.5" />
+              </button>
+
               <button
                 onClick={() => setConsoleTab('terminal')}
                 className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 title="Abrir Terminal PTY"
               >
                 <Terminal className="h-3 w-3" />
-                Terminal
+                <span className="hidden lg:inline">Terminal</span>
               </button>
-              <button
-                onClick={() => setNewProjectOpen(true)}
-                className="hidden items-center gap-1 rounded px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] sm:flex"
-              >
-                <Plus className="h-3 w-3" />
-                Plantilla
-              </button>
+
               <button
                 onClick={toggleEditorRightPanel}
-                className={`rounded p-1 transition hover:text-[var(--text-primary)] ${
-                  editorRightOpen ? 'text-indigo-400' : 'text-[var(--text-muted)]'
+                className={`flex items-center gap-1 rounded px-1.5 py-1 text-[11px] transition hover:text-[var(--text-primary)] ${
+                  !pureCodeMode && editorRightOpen ? 'text-indigo-400' : 'text-[var(--text-muted)]'
                 }`}
-                title="Panel Agente IA"
+                title="Mostrar / ocultar Agente IA (Ctrl+I)"
               >
-                <PanelRight className="h-3.5 w-3.5" />
+                {pureCodeMode ? (
+                  <EyeOff className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelRight className="h-3.5 w-3.5" />
+                )}
               </button>
             </div>
+
+            {/* Symbols Popover */}
+            {symbolsOpen && (
+              <div
+                className="absolute right-24 top-10 z-30 max-h-60 w-60 overflow-y-auto rounded-md border p-1.5 shadow-xl"
+                style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
+              >
+                <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  <span>Símbolos ({symbols.length})</span>
+                  <button onClick={() => setSymbolsOpen(false)}>
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                {symbols.length === 0 ? (
+                  <div className="px-2 py-2 text-[11px] text-[var(--text-muted)]">
+                    No se detectaron símbolos.
+                  </div>
+                ) : (
+                  symbols.map((sym, i) => (
+                    <button
+                      key={`${sym.name}-${sym.line}-${i}`}
+                      onClick={() => {
+                        if (workspaceActiveFile) {
+                          void openSearchMatch({
+                            path: workspaceActiveFile,
+                            line: sym.line,
+                            column: 1,
+                            preview: sym.name,
+                          });
+                        }
+                        setSymbolsOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-[11px] text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                    >
+                      <span className="truncate">{sym.name}</span>
+                      <span className="text-[var(--text-muted)]">L{sym.line}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Live Share Yjs Popover */}
+            {liveSharePopover && (
+              <div
+                className="absolute right-12 top-10 z-30 w-64 space-y-2.5 rounded-md border p-3 text-xs shadow-xl"
+                style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
+              >
+                <div className="flex items-center justify-between font-medium text-[var(--text-primary)]">
+                  <span>Live Share (Yjs IDE)</span>
+                  <button onClick={() => setLiveSharePopover(false)}>
+                    <X className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  </button>
+                </div>
+                {workspaceCollabRoomId ? (
+                  <div className="space-y-2">
+                    <div className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 font-mono text-[11px] text-emerald-300">
+                      Sala activa: {workspaceCollabRoomId}
+                    </div>
+                    <button
+                      onClick={() => setWorkspaceCollabRoomId(null)}
+                      className="w-full rounded border border-red-500/30 py-1 text-[11px] text-red-400"
+                    >
+                      Desconectar sala
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <button
+                      onClick={() => {
+                        const room = `ide-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+                        setWorkspaceCollabRoomId(room);
+                        pushToast('success', `Sala Live Share creada: ${room}`);
+                      }}
+                      className="w-full rounded bg-indigo-600 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-500"
+                    >
+                      Crear sala para este archivo
+                    </button>
+                    <div className="flex gap-1">
+                      <input
+                        value={joinRoomInput}
+                        onChange={(e) => setJoinRoomInput(e.target.value)}
+                        placeholder="Código sala amigo..."
+                        className="min-w-0 flex-1 rounded border px-2 py-1 font-mono text-[11px] outline-none"
+                        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                      />
+                      <button
+                        onClick={() => {
+                          if (joinRoomInput.trim()) {
+                            setWorkspaceCollabRoomId(joinRoomInput.trim());
+                            setJoinRoomInput('');
+                          }
+                        }}
+                        className="rounded border border-[var(--border-hairline)] px-2 text-[11px]"
+                      >
+                        Unirse
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-hidden">
-            {gitDiffPreview ? (
-              <ZynkDiffViewer
-                filename={gitDiffPreview.filePath}
-                original={gitDiffPreview.original}
-                modified={gitDiffPreview.current}
-              />
-            ) : workspaceActiveFile ? (
-              <ZynkMonacoEditor
-                filename={workspaceActiveFile}
-                workspaceRoot={workspaceRoot}
-                value={activeCode}
-                onChange={(val) => updateWorkspaceFileContent(val)}
-              />
-            ) : (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
-                <span>Selecciona un archivo del explorador para editarlo.</span>
-                <button
-                  onClick={toggleConsole}
-                  className="text-[11px] text-indigo-400 hover:underline"
+          {workspaceActiveFile && isHttpFile && <HttpClientBanner content={activeCode} />}
+
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {/* Primary Editor / Diff Pane */}
+            <div className="min-w-0 flex-1 overflow-hidden">
+              {gitDiffPreview ? (
+                <ZynkDiffViewer
+                  filename={gitDiffPreview.filePath}
+                  original={gitDiffPreview.original}
+                  modified={gitDiffPreview.current}
+                />
+              ) : workspaceActiveFile ? (
+                <ZynkMonacoEditor
+                  filename={workspaceActiveFile}
+                  workspaceRoot={workspaceRoot}
+                  value={activeCode}
+                  yjsSession={collabSession}
+                  onChange={(val) => updateWorkspaceFileContent(val)}
+                />
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                  <span>Selecciona un archivo del explorador o pulsa Ctrl+P.</span>
+                  <button
+                    onClick={toggleConsole}
+                    className="text-[11px] text-indigo-400 hover:underline"
+                  >
+                    Abrir Terminal PTY (Ctrl+J)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Optional Side-by-Side Split Editor Pane */}
+            {workspaceSplitFile && (
+              <div
+                className="flex min-w-0 flex-1 flex-col border-l"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                <div
+                  className="flex h-7 shrink-0 items-center justify-between border-b px-2.5 font-mono text-[11px]"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
                 >
-                  O abre la Terminal PTY (Ctrl+J)
-                </button>
+                  <span className="flex items-center gap-1.5 truncate text-[var(--text-secondary)]">
+                    <FileIcon name={workspaceSplitFile.split(/[/\\]/).pop() ?? workspaceSplitFile} />
+                    {workspaceSplitFile.split(/[/\\]/).pop()} (Split)
+                  </span>
+                  <button
+                    onClick={() => setWorkspaceSplitFile(null)}
+                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <ZynkMonacoEditor
+                    filename={workspaceSplitFile}
+                    workspaceRoot={workspaceRoot}
+                    value={splitCode}
+                    readOnly
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -656,8 +1072,11 @@ export function EditorView() {
           <TerminalDrawer showTerminalInput />
         </section>
 
-        {editorRightOpen && <AiAgentPanel />}
+        <LivePreviewPane />
+        <AiAgentPanel />
       </div>
+
+      <TimeMachineModal />
       <NewProjectModal open={newProjectOpen} onClose={() => setNewProjectOpen(false)} />
     </>
   );

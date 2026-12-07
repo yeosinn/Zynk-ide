@@ -7,10 +7,12 @@ import type {
   AchievementItem,
   FriendRecord,
   FriendSolution,
+  MarketplaceExtensionRecord,
   PresenceUser,
   ServerUser,
   SharedSnippetDetail,
   SharedSnippetSummary,
+  ZynkExtensionManifest,
 } from '@zynkide/shared';
 
 const MSG_SYNC = 0;
@@ -157,6 +159,58 @@ export async function fetchFriendSolutions(
     serverUrl,
     `/api/missions/${missionId}/friend-solutions`,
     {},
+    token
+  );
+}
+
+export async function fetchMarketplaceExtensions(
+  serverUrl: string,
+  query = '',
+  category = 'all'
+) {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set('q', query.trim());
+  if (category && category !== 'all') params.set('category', category);
+  const qs = params.toString();
+  return apiRequest<{ extensions: MarketplaceExtensionRecord[] }>(
+    serverUrl,
+    `/api/extensions${qs ? `?${qs}` : ''}`
+  );
+}
+
+export async function downloadMarketplaceExtension(serverUrl: string, slug: string) {
+  return apiRequest<{ extension: MarketplaceExtensionRecord }>(
+    serverUrl,
+    `/api/extensions/${encodeURIComponent(slug)}`
+  );
+}
+
+export async function publishMarketplaceExtension(
+  serverUrl: string,
+  token: string,
+  payload: {
+    slug: string;
+    name: string;
+    version: string;
+    description: string;
+    category: string;
+    manifest: ZynkExtensionManifest;
+    files: Record<string, string>;
+  }
+) {
+  return apiRequest<{ extension: MarketplaceExtensionRecord }>(
+    serverUrl,
+    '/api/extensions',
+    { method: 'POST', body: JSON.stringify(payload) },
+    token
+  );
+}
+
+export async function deleteMarketplaceExtension(serverUrl: string, token: string, slug: string) {
+  return apiRequest<{ ok: boolean }>(
+    serverUrl,
+    `/api/extensions/${encodeURIComponent(slug)}`,
+    { method: 'DELETE' },
     token
   );
 }

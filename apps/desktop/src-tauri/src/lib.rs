@@ -1,9 +1,14 @@
 mod db;
+mod extensions;
+mod github_git;
+mod http_client;
+mod lsp;
 mod mcp;
 mod pty;
 mod recent;
 mod runner;
 mod search;
+mod timemachine;
 mod workspace;
 
 use serde::Serialize;
@@ -84,6 +89,23 @@ pub fn run() {
             mcp::mcp_list_servers,
             mcp::mcp_list_tools,
             mcp::mcp_call_tool,
+            github_git::git_clone_repo,
+            github_git::git_pull_repo,
+            github_git::git_push_repo,
+            github_git::git_list_branches,
+            github_git::git_checkout_branch,
+            github_git::git_stage_file,
+            extensions::ext_list_installed,
+            extensions::ext_install_package,
+            extensions::ext_uninstall_package,
+            extensions::ext_create_scaffold,
+            extensions::ext_scan_global_antigravity,
+            timemachine::tm_save_snapshot,
+            timemachine::tm_list_snapshots,
+            timemachine::tm_read_snapshot,
+            lsp::lsp_detect_servers,
+            lsp::lsp_document_symbols,
+            http_client::http_send_request,
             runner::run_js_sandbox,
             runner::run_mission_tests,
             runner::run_workspace_file,
