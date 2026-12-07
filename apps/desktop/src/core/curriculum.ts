@@ -1539,3 +1539,20 @@ export const INITIAL_MISSIONS: ExtendedMission[] = rawMissions.map((m) => ({
   ...m,
   flowEdges: linearEdges(m.flowNodes),
 }));
+
+/**
+ * Returns the sequential next mission or first remaining incomplete mission.
+ */
+export function findNextMission(
+  currentMissionId: string,
+  completedMissionIds: string[]
+): ExtendedMission | null {
+  const idx = INITIAL_MISSIONS.findIndex((m) => m.id === currentMissionId);
+  if (idx >= 0 && idx + 1 < INITIAL_MISSIONS.length) {
+    return INITIAL_MISSIONS[idx + 1];
+  }
+  return (
+    INITIAL_MISSIONS.find((m) => m.id !== currentMissionId && !completedMissionIds.includes(m.id)) ??
+    null
+  );
+}

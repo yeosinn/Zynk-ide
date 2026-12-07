@@ -37,7 +37,7 @@ import type {
   WorkspaceSearchMatch,
   WorkspaceTreeEntry,
 } from '@zynkide/shared';
-import { INITIAL_MISSIONS, INITIAL_TRACKS, type ExtendedMission } from './curriculum';
+import { INITIAL_MISSIONS, INITIAL_TRACKS, findNextMission, type ExtendedMission } from './curriculum';
 import {
   BUILTIN_THEMES,
   applyThemeCss,
@@ -180,6 +180,15 @@ export interface ToastItem {
   id: string;
   tone: 'info' | 'success' | 'error';
   message: string;
+}
+
+export interface PendingAiPatch {
+  action: 'modify' | 'create' | 'delete' | 'move';
+  filename: string;
+  moveToFilename?: string;
+  original: string;
+  modified: string;
+  warning?: string;
 }
 
 const DEFAULT_SERVER_URL =
@@ -381,6 +390,10 @@ interface ZynkStore {
     fromPath?: string;
     previousContent: string;
   }[];
+  pendingAiPatches: PendingAiPatch[];
+  activeAiPatchIdx: number;
+  aiDiffOpenInEditor: boolean;
+  aiDiffSideBySide: boolean;
   persistedSettings: Record<string, string>;
   quickOpenOpen: boolean;
   gitCloneOpen: boolean;
@@ -521,6 +534,7 @@ interface ZynkStore {
   applyGeneratedFlowCode: () => void;
   runCurrentMissionCode: () => Promise<void>;
   runCurrentMissionTests: () => Promise<void>;
+  advanceToNextMission: () => void;
   getActiveMission: () => ExtendedMission;
 
   // Workspace IDE
@@ -595,6 +609,13 @@ interface ZynkStore {
     }[]
   ) => Promise<void>;
   rollbackLastAiPatch: () => Promise<void>;
+  setPendingAiPatches: (patches: PendingAiPatch[], openInEditor?: boolean) => void;
+  removePendingAiPatch: (idx: number) => void;
+  setActiveAiPatchIdx: (idx: number) => void;
+  setAiDiffOpenInEditor: (open: boolean) => void;
+  setAiDiffSideBySide: (sideBySide: boolean) => void;
+  acceptPendingAiPatches: () => Promise<void>;
+  rejectPendingAiPatches: () => void;
   loadProjectAiChat: (workspaceKey: string) => AiChatMessage[];
   saveProjectAiChat: (workspaceKey: string, messages: AiChatMessage[]) => void;
   toggleSkillActive: (skillName: string) => void;
@@ -740,6 +761,10 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   editorRightOpen: true,
   lastAiRollback: null,
   lastAiRollbacks: [],
+  pendingAiPatches: [],
+  activeAiPatchIdx: 0,
+  aiDiffOpenInEditor: false,
+  aiDiffSideBySide: true,
   persistedSettings: {},
   quickOpenOpen: false,
   gitCloneOpen: false,
@@ -1364,6 +1389,17 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
   },
 
+  advanceToNextMission: () => {
+    const s = get();
+    const next = findNextMission(s.activeMissionId, s.completedMissionIds);
+    if (next) {
+      s.openMission(next.id);
+    } else {
+      set({ view: 'learn', learnSubView: 'overview' });
+      s.pushToast('success', '¡Has completado todas las misiones disponibles!');
+    }
+  },
+
   setActiveTab: (tabName) => set({ activeTab: tabName }),
 
   closeTab: (tabName) =>
@@ -1613,6 +1649,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       gitCommits: [],
       commitFilesByHash: {},
       gitDiffPreview: null,
+      pendingAiPatches: [],
+      aiDiffOpenInEditor: false,
       searchResults: [],
       workspaceExtensions: null,
       mcpServers: [],
@@ -2022,7 +2060,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       };
     }),
 
-  setWorkspaceActiveFile: (filePath) => set({ workspaceActiveFile: filePath, gitDiffPreview: null }),
+  setWorkspaceActiveFile: (filePath) =>
+    set({ workspaceActiveFile: filePath, gitDiffPreview: null, aiDiffOpenInEditor: false }),
 
   setWorkspaceSplitFile: (filePath) => set({ workspaceSplitFile: filePath }),
 
@@ -2883,6 +2922,51 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       list.length === 1 ? 'Último cambio IA revertido' : `${list.length} cambios IA revertidos`
     );
   },
+
+  setPendingAiPatches: (patches, openInEditor = true) =>
+    set((s) => ({
+      pendingAiPatches: patches,
+      activeAiPatchIdx: 0,
+      aiDiffOpenInEditor: patches.length > 0 ? openInEditor : false,
+      ...(patches.length > 0 && openInEditor ? { gitDiffPreview: null } : { gitDiffPreview: s.gitDiffPreview }),
+    })),
+
+  removePendingAiPatch: (idx) =>
+    set((s) => {
+      const next = s.pendingAiPatches.filter((_, i) => i !== idx);
+      return {
+        pendingAiPatches: next,
+        activeAiPatchIdx: Math.max(0, Math.min(s.activeAiPatchIdx, next.length - 1)),
+        aiDiffOpenInEditor: next.length > 0 ? s.aiDiffOpenInEditor : false,
+      };
+    }),
+
+  setActiveAiPatchIdx: (idx) => set({ activeAiPatchIdx: idx }),
+
+  setAiDiffOpenInEditor: (open) =>
+    set((s) => ({
+      aiDiffOpenInEditor: open && s.pendingAiPatches.length > 0,
+      ...(open ? { gitDiffPreview: null } : {}),
+    })),
+
+  setAiDiffSideBySide: (sideBySide) => set({ aiDiffSideBySide: sideBySide }),
+
+  acceptPendingAiPatches: async () => {
+    const patches = get().pendingAiPatches;
+    if (patches.length === 0) return;
+    await get().applyMultiAiPatchesToWorkspace(
+      patches.map((p) => ({
+        action: p.action,
+        filePath: p.filename,
+        moveToPath: p.moveToFilename,
+        content: p.modified,
+      }))
+    );
+    set({ pendingAiPatches: [], activeAiPatchIdx: 0, aiDiffOpenInEditor: false });
+  },
+
+  rejectPendingAiPatches: () =>
+    set({ pendingAiPatches: [], activeAiPatchIdx: 0, aiDiffOpenInEditor: false }),
 
   loadProjectAiChat: (workspaceKey) => {
     const storageKey = hashWorkspaceKey(workspaceKey || 'no-workspace');

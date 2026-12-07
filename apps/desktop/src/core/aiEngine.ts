@@ -163,13 +163,24 @@ export function applySearchReplaceHunks(
   };
 }
 
+const RX_FULL_TAG =
+  /<<<ZYNK_(?:PATCH|CREATE)(?:\s+file\s*=\s*["']([^"']+)["'])?\s*>{2,3}\s*([\s\S]*?)\s*(?:<<<END_ZYNK_(?:PATCH|CREATE)>{2,3}|<<<END_ZYNK>{2,3}|$)/g;
+const RX_FENCED_PATCH =
+  /```[ \t]*zynk_patch(?:[ \t]+(?:file\s*=\s*["']?([^"'\n`]+)["']?|([^\n`]+)))?\n([\s\S]*?)(?:<<<END_ZYNK_PATCH>{2,3}\s*(?:```)?|```|$)/gi;
+const RX_EDIT_TAG =
+  /<<<ZYNK_EDIT(?:\s+file\s*=\s*["']([^"']+)["'])?\s*>{2,3}\s*([\s\S]*?)\s*(?:<<<END_ZYNK_EDIT>{2,3}|<<<END_ZYNK>{2,3}|$)/g;
+const RX_FENCED_EDIT =
+  /```[ \t]*zynk_edit(?:[ \t]+(?:file\s*=\s*["']?([^"'\n`]+)["']?))?\n([\s\S]*?)(?:<<<END_ZYNK_EDIT>{2,3}\s*(?:```)?|```|$)/gi;
+const RX_DELETE_TAG =
+  /<<<ZYNK_DELETE\s+file\s*=\s*["']([^"']+)["']\s*>{2,3}(?:\s*<<<END_ZYNK_DELETE>{2,3})?/g;
+const RX_MOVE_TAG =
+  /<<<ZYNK_MOVE\s+from\s*=\s*["']([^"']+)["']\s+to\s*=\s*["']([^"']+)["']\s*>{2,3}(?:\s*<<<END_ZYNK_MOVE>{2,3})?/g;
+
 export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
   const entries: { index: number; item: ProposedAiPatchItem }[] = [];
   const norm = normalizeEol(text);
 
-  const fullTagRx =
-    /<<<ZYNK_(?:PATCH|CREATE)(?:\s+file=["']([^"']+)["'])?\s*>>>\s*([\s\S]*?)\s*(?:<<<END_ZYNK_(?:PATCH|CREATE)>>>|$)/g;
-  for (const m of norm.matchAll(fullTagRx)) {
+  for (const m of norm.matchAll(new RegExp(RX_FULL_TAG.source, RX_FULL_TAG.flags))) {
     const filePath = m[1]?.trim() || undefined;
     const rawCode = stripOuterFences(m[2] ?? '');
     if (rawCode) {
@@ -184,13 +195,10 @@ export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
     }
   }
 
-  // Tolerate models that emit fenced ```zynk_patch (with or without <<<END_ZYNK_PATCH>>>)
-  const fencedPatchRx =
-    /```[ \t]*zynk_patch(?:[ \t]+(?:file=["']?([^"'\n`]+)["']?|([^\n`]+)))?\n([\s\S]*?)(?:<<<END_ZYNK_PATCH>>>\s*(?:```)?|```|$)/gi;
-  for (const m of norm.matchAll(fencedPatchRx)) {
+  for (const m of norm.matchAll(new RegExp(RX_FENCED_PATCH.source, RX_FENCED_PATCH.flags))) {
     const filePath = (m[1] || m[2])?.trim() || undefined;
     const rawCode = (m[3] ?? '')
-      .replace(/<<<END_ZYNK_PATCH>>>[\s\S]*$/i, '')
+      .replace(/<<<END_ZYNK_PATCH>{1,3}[\s\S]*$/i, '')
       .replace(/```\s*$/, '')
       .trim();
     if (rawCode && !entries.some((e) => e.item.code === rawCode)) {
@@ -201,10 +209,7 @@ export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
     }
   }
 
-  // Surgical hunks (<<<ZYNK_EDIT file="...">>> or fenced ```zynk_edit)
-  const editTagRx =
-    /<<<ZYNK_EDIT(?:\s+file=["']([^"']+)["'])?\s*>>>\s*([\s\S]*?)\s*(?:<<<END_ZYNK_EDIT>>>|$)/g;
-  for (const m of norm.matchAll(editTagRx)) {
+  for (const m of norm.matchAll(new RegExp(RX_EDIT_TAG.source, RX_EDIT_TAG.flags))) {
     const hunks = parseEditHunks(m[2] ?? '');
     if (hunks.length > 0) {
       entries.push({
@@ -218,10 +223,8 @@ export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
     }
   }
 
-  const fencedEditRx =
-    /```[ \t]*zynk_edit(?:[ \t]+(?:file=["']?([^"'\n`]+)["']?))?\n([\s\S]*?)(?:<<<END_ZYNK_EDIT>>>\s*(?:```)?|```|$)/gi;
-  for (const m of norm.matchAll(fencedEditRx)) {
-    const hunks = parseEditHunks((m[2] ?? '').replace(/<<<END_ZYNK_EDIT>>>[\s\S]*$/i, ''));
+  for (const m of norm.matchAll(new RegExp(RX_FENCED_EDIT.source, RX_FENCED_EDIT.flags))) {
+    const hunks = parseEditHunks((m[2] ?? '').replace(/<<<END_ZYNK_EDIT>{1,3}[\s\S]*$/i, ''));
     if (hunks.length > 0) {
       entries.push({
         index: m.index ?? 0,
@@ -234,10 +237,7 @@ export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
     }
   }
 
-  // Delete file directives
-  const deleteRx =
-    /<<<ZYNK_DELETE\s+file=["']([^"']+)["']\s*>>>(?:\s*<<<END_ZYNK_DELETE>>>)?/g;
-  for (const m of norm.matchAll(deleteRx)) {
+  for (const m of norm.matchAll(new RegExp(RX_DELETE_TAG.source, RX_DELETE_TAG.flags))) {
     const filePath = m[1]?.trim();
     if (filePath) {
       entries.push({
@@ -247,10 +247,7 @@ export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
     }
   }
 
-  // Move / rename file directives
-  const moveRx =
-    /<<<ZYNK_MOVE\s+from=["']([^"']+)["']\s+to=["']([^"']+)["']\s*>>>(?:\s*<<<END_ZYNK_MOVE>>>)?/g;
-  for (const m of norm.matchAll(moveRx)) {
+  for (const m of norm.matchAll(new RegExp(RX_MOVE_TAG.source, RX_MOVE_TAG.flags))) {
     const from = m[1]?.trim();
     const to = m[2]?.trim();
     if (from && to) {
@@ -266,17 +263,13 @@ export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
 
 export function stripZynkDirectivesFromText(text: string): string {
   return normalizeEol(text)
-    .replace(
-      /<<<ZYNK_(?:PATCH|CREATE|EDIT)(?:\s+file=["'][^"']+["'])?\s*>>>[\s\S]*?(?:<<<END_ZYNK_(?:PATCH|CREATE|EDIT)>>>|$)/g,
-      ''
-    )
-    .replace(
-      /```[ \t]*zynk_(?:patch|edit)[^\n]*\n[\s\S]*?(?:<<<END_ZYNK_(?:PATCH|EDIT)>>>\s*(?:```)?|```|$)/gi,
-      ''
-    )
-    .replace(/<<<ZYNK_DELETE\s+file=["'][^"']+["']\s*>>>(?:\s*<<<END_ZYNK_DELETE>>>)?/g, '')
-    .replace(/<<<ZYNK_MOVE\s+from=["'][^"']+["']\s+to=["'][^"']+["']\s*>>>(?:\s*<<<END_ZYNK_MOVE>>>)?/g, '')
-    .replace(/<<<(?:END_)?ZYNK_[A-Z_]+>>>/g, '')
+    .replace(new RegExp(RX_FULL_TAG.source, RX_FULL_TAG.flags), '')
+    .replace(new RegExp(RX_FENCED_PATCH.source, RX_FENCED_PATCH.flags), '')
+    .replace(new RegExp(RX_EDIT_TAG.source, RX_EDIT_TAG.flags), '')
+    .replace(new RegExp(RX_FENCED_EDIT.source, RX_FENCED_EDIT.flags), '')
+    .replace(new RegExp(RX_DELETE_TAG.source, RX_DELETE_TAG.flags), '')
+    .replace(new RegExp(RX_MOVE_TAG.source, RX_MOVE_TAG.flags), '')
+    .replace(/<<<(?:END_)?ZYNK_[A-Z_]+(?:\s+[^>]*)?>{1,3}/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

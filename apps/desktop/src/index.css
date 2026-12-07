@@ -171,6 +171,31 @@ html.light .context-view.monaco-menu-container {
   overflow: hidden !important;
 }
 
+/* Sleek glassmorphic styling for Monaco Peek View (References, Definition, Problems) */
+.monaco-editor .peekview-widget {
+  border-radius: 10px !important;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52) !important;
+  overflow: hidden !important;
+}
+
+.monaco-editor .peekview-widget > .head {
+  font-family: "Inter", system-ui, sans-serif !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
+}
+
+.monaco-editor .peekview-widget > .head .peekview-title .filename {
+  font-weight: 600 !important;
+}
+
+.monaco-editor .peekview-widget > .body {
+  border-top: 0 !important;
+}
+
+.monaco-editor .peekview-widget .ref-tree {
+  font-family: "JetBrains Mono", ui-monospace, monospace !important;
+  border-left: 1px solid var(--border-hairline) !important;
+}
+
 @keyframes zynk-shimmer {
   0% {
     transform: translateX(-110%);

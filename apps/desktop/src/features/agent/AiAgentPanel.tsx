@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
 import type { AiImageAttachment, WorkspaceTreeEntry } from '@zynkide/shared';
-import { Check, ChevronDown, ChevronUp, EyeOff, FileCode2, ImagePlus, Paperclip, RotateCcw, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, EyeOff, FileCode2, ImagePlus, Maximize2, Paperclip, RotateCcw, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { applySearchReplaceHunks, runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
 import { readWorkspaceFile } from '../../core/bridge';
 import { useT } from '../../core/i18n';
-import { useZynkStore } from '../../core/store';
+import { useZynkStore, type PendingAiPatch } from '../../core/store';
 import { MarkdownContent } from '../../components/MarkdownContent';
 import { ZynkDiffViewer } from '../../components/ZynkMonacoEditor';
 
@@ -90,12 +90,20 @@ export function AiAgentPanel() {
     activeSkillNames,
     lastAiRollback,
     aiRepairRequest,
+    pendingAiPatches,
+    activeAiPatchIdx,
+    aiDiffOpenInEditor,
     setSettingsOpen,
     setAiPanelWidth,
     toggleEditorRightPanel,
     setPureCodeMode,
     saveAiConfig,
-    applyMultiAiPatchesToWorkspace,
+    setPendingAiPatches,
+    removePendingAiPatch,
+    setActiveAiPatchIdx,
+    setAiDiffOpenInEditor,
+    acceptPendingAiPatches,
+    rejectPendingAiPatches,
     rollbackLastAiPatch,
     loadProjectAiChat,
     saveProjectAiChat,
@@ -114,17 +122,6 @@ export function AiAgentPanel() {
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [attachedInlineExtras, setAttachedInlineExtras] = useState<{ name: string; content: string }[]>([]);
-  const [pendingPatches, setPendingPatches] = useState<
-    {
-      action: 'modify' | 'create' | 'delete' | 'move';
-      filename: string;
-      moveToFilename?: string;
-      original: string;
-      modified: string;
-      warning?: string;
-    }[]
-  >([]);
-  const [activePatchIdx, setActivePatchIdx] = useState(0);
   const [diffExpanded, setDiffExpanded] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const hydratedChatKeyRef = useRef<string>(chatKey);
@@ -133,10 +130,10 @@ export function AiAgentPanel() {
     if (hydratedChatKeyRef.current !== chatKey) {
       hydratedChatKeyRef.current = chatKey;
       setMessages(loadProjectAiChat(chatKey));
-      setPendingPatches([]);
+      setPendingAiPatches([], false);
       setDiffExpanded(false);
     }
-  }, [chatKey, loadProjectAiChat]);
+  }, [chatKey, loadProjectAiChat, setPendingAiPatches]);
 
   useEffect(() => {
     if (hydratedChatKeyRef.current === chatKey) {
@@ -196,6 +193,8 @@ export function AiAgentPanel() {
     setAttachedErrorSnippet(null);
     setImages([]);
     setAttachedInlineExtras([]);
+    setPendingAiPatches([], false);
+    setDiffExpanded(false);
     setBusy(true);
 
     const ctrl = new AbortController();
@@ -229,14 +228,7 @@ export function AiAgentPanel() {
             : [];
       if (rawList.length > 0) {
         const wsPaths = flattenWorkspacePaths(workspaceTree);
-        const resolvedList: {
-          action: 'modify' | 'create' | 'delete' | 'move';
-          filename: string;
-          moveToFilename?: string;
-          original: string;
-          modified: string;
-          warning?: string;
-        }[] = [];
+        const resolvedList: PendingAiPatch[] = [];
         for (const item of rawList) {
           const dest = resolvePatchTargetPath(item.filePath, targetFilePath, workspaceRoot, wsPaths);
           if (!dest) continue;
@@ -296,8 +288,7 @@ export function AiAgentPanel() {
           });
         }
         if (resolvedList.length > 0) {
-          setPendingPatches(resolvedList);
-          setActivePatchIdx(0);
+          setPendingAiPatches(resolvedList, true);
           setDiffExpanded(false);
         }
       }
@@ -602,16 +593,18 @@ export function AiAgentPanel() {
                   canProposeChange={Boolean(workspaceActiveFile)}
                   onProposeCode={(nextCode) => {
                     if (!workspaceActiveFile) return;
-                    setPendingPatches([
-                      {
-                        action: 'modify',
-                        filename: workspaceActiveFile,
-                        original: workspaceFileContents[workspaceActiveFile] ?? '',
-                        modified: nextCode,
-                      },
-                    ]);
-                    setActivePatchIdx(0);
-                    setDiffExpanded(true);
+                    setPendingAiPatches(
+                      [
+                        {
+                          action: 'modify',
+                          filename: workspaceActiveFile,
+                          original: workspaceFileContents[workspaceActiveFile] ?? '',
+                          modified: nextCode,
+                        },
+                      ],
+                      true
+                    );
+                    setDiffExpanded(false);
                   }}
                 />
               )}
@@ -653,10 +646,10 @@ export function AiAgentPanel() {
 
       {/* Composer with Docked Pending Changes + Attachments & Screenshots */}
       <div className="space-y-2 border-t p-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
-        {pendingPatches.length > 0 && (() => {
-          const safeIdx = Math.min(activePatchIdx, pendingPatches.length - 1);
-          const activePatch = pendingPatches[safeIdx];
-          const totals = pendingPatches.reduce(
+        {pendingAiPatches.length > 0 && (() => {
+          const safeIdx = Math.min(activeAiPatchIdx, pendingAiPatches.length - 1);
+          const activePatch = pendingAiPatches[safeIdx];
+          const totals = pendingAiPatches.reduce(
             (acc, p) => {
               const s = countDiffStats(p.original, p.modified);
               return { added: acc.added + s.added, removed: acc.removed + s.removed };
@@ -687,13 +680,13 @@ export function AiAgentPanel() {
                 <div className="flex min-w-0 items-center gap-1.5">
                   <FileCode2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                   <span className="truncate font-mono font-medium text-[var(--text-primary)]">
-                    {pendingPatches.length > 1
-                      ? `${pendingPatches.length} cambios`
+                    {pendingAiPatches.length > 1
+                      ? `${pendingAiPatches.length} cambios`
                       : activePatch.action === 'move'
                         ? `${activeName} → ${activeDestName}`
                         : activeName}
                   </span>
-                  {pendingPatches.length === 1 && actionBadge && (
+                  {pendingAiPatches.length === 1 && actionBadge && (
                     <span className={`rounded px-1 font-mono text-[9.5px] ${actionBadge.cls}`}>
                       {actionBadge.label}
                     </span>
@@ -706,20 +699,37 @@ export function AiAgentPanel() {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setDiffExpanded((v) => !v)}
-                    className="flex items-center gap-0.5 rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    title="Ver comparación línea a línea"
+                    className={`flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10.5px] transition ${
+                      diffExpanded
+                        ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                        : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                    title="Ver comparación compacta aquí"
                   >
                     {diffExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
                     Diff
                   </button>
                   <button
                     type="button"
+                    onClick={() => setAiDiffOpenInEditor(!aiDiffOpenInEditor)}
+                    className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] transition ${
+                      aiDiffOpenInEditor
+                        ? 'border-indigo-500/50 bg-indigo-500/20 text-indigo-200'
+                        : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                    title="Abrir o cerrar este Diff en el editor central"
+                  >
+                    <Maximize2 className="h-2.5 w-2.5" />
+                    Editor
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
-                      setPendingPatches([]);
+                      rejectPendingAiPatches();
                       setDiffExpanded(false);
                     }}
                     className="flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[10.5px] font-medium text-red-300 transition hover:bg-red-500/20"
@@ -730,21 +740,13 @@ export function AiAgentPanel() {
                   <button
                     type="button"
                     onClick={async () => {
-                      await applyMultiAiPatchesToWorkspace(
-                        pendingPatches.map((p) => ({
-                          action: p.action,
-                          filePath: p.filename,
-                          moveToPath: p.moveToFilename,
-                          content: p.modified,
-                        }))
-                      );
-                      setPendingPatches([]);
+                      await acceptPendingAiPatches();
                       setDiffExpanded(false);
                     }}
                     className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-0.5 text-[10.5px] font-medium text-white transition hover:bg-emerald-500"
                   >
                     <Check className="h-3 w-3" />
-                    {pendingPatches.length > 1 ? 'Aceptar todo' : 'Aceptar'}
+                    {pendingAiPatches.length > 1 ? 'Aceptar todo' : 'Aceptar'}
                   </button>
                 </div>
               </div>
@@ -754,12 +756,12 @@ export function AiAgentPanel() {
                 </div>
               )}
 
-              {pendingPatches.length > 1 && (
+              {pendingAiPatches.length > 1 && (
                 <div
                   className="flex flex-wrap gap-1 border-t px-2 py-1.5"
                   style={{ borderColor: 'var(--border-hairline)' }}
                 >
-                  {pendingPatches.map((item, idx) => {
+                  {pendingAiPatches.map((item, idx) => {
                     const name = item.filename.split(/[/\\]/).pop() ?? item.filename;
                     const st = countDiffStats(item.original, item.modified);
                     const isSel = idx === safeIdx;
@@ -767,8 +769,8 @@ export function AiAgentPanel() {
                       <div
                         key={`${item.filename}-${idx}`}
                         onClick={() => {
-                          setActivePatchIdx(idx);
-                          setDiffExpanded(true);
+                          setActiveAiPatchIdx(idx);
+                          if (!aiDiffOpenInEditor) setDiffExpanded(true);
                         }}
                         className={`flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] ${
                           isSel
@@ -782,7 +784,7 @@ export function AiAgentPanel() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setPendingPatches((prev) => prev.filter((_, i) => i !== idx));
+                            removePendingAiPatch(idx);
                           }}
                           className="ml-0.5 rounded hover:text-red-400"
                           title="Descartar solo este archivo"
@@ -796,8 +798,9 @@ export function AiAgentPanel() {
               )}
 
               {diffExpanded && (
-                <div className="h-52 border-t" style={{ borderColor: 'var(--border-hairline)' }}>
+                <div className="h-56 border-t" style={{ borderColor: 'var(--border-hairline)' }}>
                   <ZynkDiffViewer
+                    compact
                     filename={activePatch.filename}
                     original={activePatch.original}
                     modified={activePatch.modified}

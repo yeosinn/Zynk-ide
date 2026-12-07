@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -408,6 +409,10 @@ export function EditorView({
     searchCaseSensitive,
     searchResults,
     gitDiffPreview,
+    pendingAiPatches,
+    activeAiPatchIdx,
+    aiDiffOpenInEditor,
+    aiDiffSideBySide,
     sshConnected,
     sshWorkspaceMode,
     sshCurrentFolder,
@@ -459,6 +464,11 @@ export function EditorView({
     openSearchMatch,
     openDevPreview,
     closeGitDiff,
+    setActiveAiPatchIdx,
+    setAiDiffOpenInEditor,
+    setAiDiffSideBySide,
+    acceptPendingAiPatches,
+    rejectPendingAiPatches,
     toggleLongRunningProcess,
     toggleEditorRightPanel,
     toggleConsole,
@@ -1861,7 +1871,96 @@ export function EditorView({
                   original={gitDiffPreview.original}
                   modified={liveDiffModified}
                 />
-              ) : workspaceActiveFile ? (
+              ) : aiDiffOpenInEditor && pendingAiPatches.length > 0 ? (() => {
+                const safeIdx = Math.min(activeAiPatchIdx, pendingAiPatches.length - 1);
+                const patch = pendingAiPatches[safeIdx];
+                const fileName = patch.filename.split(/[/\\]/).pop() ?? patch.filename;
+                const destName = patch.moveToFilename
+                  ? patch.moveToFilename.split(/[/\\]/).pop() ?? patch.moveToFilename
+                  : '';
+                return (
+                  <div className="flex h-full flex-col overflow-hidden">
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]"
+                      style={{
+                        backgroundColor: 'rgba(99, 102, 241, 0.08)',
+                        borderColor: 'rgba(99, 102, 241, 0.3)',
+                      }}
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                        <span className="font-semibold text-indigo-200">Cambios IA:</span>
+                        {pendingAiPatches.length > 1 ? (
+                          pendingAiPatches.map((item, idx) => {
+                            const n = item.filename.split(/[/\\]/).pop() ?? item.filename;
+                            return (
+                              <button
+                                key={`${item.filename}-${idx}`}
+                                onClick={() => setActiveAiPatchIdx(idx)}
+                                className={`rounded border px-1.5 py-0.5 font-mono text-[10.5px] ${
+                                  idx === safeIdx
+                                    ? 'border-indigo-400/60 bg-indigo-500/20 text-white'
+                                    : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-white'
+                                }`}
+                              >
+                                {n}
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <span className="font-mono text-[var(--text-primary)]">
+                            {patch.action === 'move' ? `${fileName} → ${destName}` : fileName}
+                          </span>
+                        )}
+                        {patch.warning && (
+                          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                            {patch.warning}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => setAiDiffSideBySide(!aiDiffSideBySide)}
+                          className="rounded border border-[var(--border-hairline)] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          title="Alternar vista lado a lado o inline"
+                        >
+                          {aiDiffSideBySide ? 'Inline' : 'Lado a lado'}
+                        </button>
+                        <button
+                          onClick={() => rejectPendingAiPatches()}
+                          className="flex items-center gap-1 rounded border border-red-500/35 bg-red-500/15 px-2 py-0.5 text-[10.5px] font-medium text-red-200 hover:bg-red-500/25"
+                        >
+                          <X className="h-3 w-3" />
+                          Rechazar
+                        </button>
+                        <button
+                          onClick={() => void acceptPendingAiPatches()}
+                          className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-0.5 text-[10.5px] font-medium text-white hover:bg-emerald-500"
+                        >
+                          <Check className="h-3 w-3" />
+                          {pendingAiPatches.length > 1 ? 'Aceptar todo' : 'Aceptar'}
+                        </button>
+                        <button
+                          onClick={() => setAiDiffOpenInEditor(false)}
+                          className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          title="Cerrar vista grande (mantener en panel IA)"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="min-h-0 flex-1 overflow-hidden">
+                      <ZynkDiffViewer
+                        filename={patch.filename}
+                        original={patch.original}
+                        modified={patch.modified}
+                        sideBySide={aiDiffSideBySide}
+                      />
+                    </div>
+                  </div>
+                );
+              })() : workspaceActiveFile ? (
                 <ZynkMonacoEditor
                   filename={workspaceActiveFile}
                   workspaceRoot={workspaceRoot}

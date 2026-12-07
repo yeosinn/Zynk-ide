@@ -437,10 +437,14 @@ export function ZynkDiffViewer({
   filename,
   original,
   modified,
+  compact = false,
+  sideBySide = false,
 }: {
   filename: string;
   original: string;
   modified: string;
+  compact?: boolean;
+  sideBySide?: boolean;
 }) {
   const themeId = useZynkStore((s) => s.themeId);
   return (
@@ -454,11 +458,21 @@ export function ZynkDiffViewer({
           readOnly: true,
           fixedOverflowWidgets: true,
           contextmenu: false,
-          renderSideBySide: false,
+          renderSideBySide: compact ? false : sideBySide,
           minimap: { enabled: false },
-          fontSize: 12,
+          diffAlgorithm: 'advanced',
+          fontSize: compact ? 11.5 : 13,
+          lineHeight: compact ? 18 : 21,
           automaticLayout: true,
           scrollBeyondLastLine: false,
+          stickyScroll: { enabled: false },
+          wordWrap: compact ? 'on' : 'off',
+          glyphMargin: !compact,
+          folding: !compact,
+          lineDecorationsWidth: compact ? 4 : 10,
+          lineNumbersMinChars: compact ? 3 : 4,
+          renderOverviewRuler: !compact,
+          ignoreTrimWhitespace: false,
         }}
       />
     </div>

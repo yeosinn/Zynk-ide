@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Circle,
   Eye,
+  FlaskConical,
   GitBranch,
   Lightbulb,
   Maximize2,
@@ -11,10 +13,12 @@ import {
   NotebookPen,
   PanelLeft,
   PanelRight,
+  Play,
   RotateCcw,
   Users,
   X,
 } from 'lucide-react';
+import { findNextMission } from '../../core/curriculum';
 import { INITIAL_MISSIONS, useZynkStore } from '../../core/store';
 import { createYjsCollabSession, type YjsCollabSession } from '../../core/apiClient';
 import { ZynkMonacoEditor } from '../../components/ZynkMonacoEditor';
@@ -31,6 +35,7 @@ export function StudioView() {
     filesByMission,
     testResultsByMission,
     completedMissionIds,
+    isRunning,
     zenMode,
     leftPanelOpen,
     rightPanelOpen,
@@ -39,11 +44,14 @@ export function StudioView() {
     serverUrl,
     currentUser,
     openMission,
+    advanceToNextMission,
     setLearnSubView,
     setActiveTab,
     closeTab,
     openAllMissionTabs,
     updateActiveMissionFile,
+    runCurrentMissionCode,
+    runCurrentMissionTests,
     toggleZenMode,
     toggleLeftPanel,
     toggleRightPanel,
@@ -70,6 +78,11 @@ export function StudioView() {
   const combinedSrcDoc = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>body{margin:16px;font-family:Inter,system-ui,sans-serif;background:#0b0e14;color:#e5e7eb;line-height:1.5;}a{color:#818cf8;}input,button{font:inherit;}table{border-collapse:collapse;width:100%;}th,td{border:1px solid rgba(255,255,255,0.14);padding:6px 10px;text-align:left;}\n${missionCss}\n</style></head><body>\n${missionHtml}\n</body></html>`;
   const testResults = testResultsByMission[mission.id];
   const isCompleted = completedMissionIds.includes(mission.id);
+  const nextMission = findNextMission(mission.id, completedMissionIds);
+  const passedCount = testResults ? testResults.filter((r) => r.passed).length : 0;
+  const allPassedNow = Boolean(
+    testResults && testResults.length > 0 && passedCount === testResults.length
+  );
   const selectedPredict = selectedPredictByMission[mission.id] ?? null;
 
   useEffect(() => {
@@ -238,11 +251,58 @@ export function StudioView() {
                     );
                   })}
                 </div>
+
+                {/* Clear feedback box under Requisitos */}
+                {allPassedNow || isCompleted ? (
+                  <div className="mt-3 space-y-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2.5 text-xs">
+                    <div className="font-semibold text-emerald-300">
+                      ¡Bien hecho! Misión superada (+100 XP)
+                    </div>
+                    <button
+                      onClick={() => advanceToNextMission()}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500"
+                    >
+                      <span>{nextMission ? `Siguiente: ${nextMission.title}` : 'Ver todas las rutas'}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : testResults && testResults.length > 0 ? (
+                  <div className="mt-3 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                    Casi: superaste <strong>{passedCount}/{testResults.length}</strong> criterios. Revisa los círculos en rojo o abre <strong>Pistas & Tutor IA</strong>.
+                  </div>
+                ) : (
+                  <div
+                    className="mt-3 rounded-lg border p-2 text-[11px] text-[var(--text-muted)]"
+                    style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
+                  >
+                    Edita el código y pulsa <strong className="text-[var(--text-secondary)]">Comprobar</strong> abajo para ver si está bien o mal.
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="border-t p-3" style={{ borderColor: 'var(--border-hairline)' }}>
+          <div className="space-y-1.5 border-t p-3" style={{ borderColor: 'var(--border-hairline)' }}>
+            <div className="flex gap-1.5">
+              <button
+                disabled={isRunning}
+                onClick={() => void runCurrentMissionCode()}
+                className="flex items-center justify-center gap-1 rounded-md border px-2.5 py-1.5 text-xs text-[var(--text-secondary)] transition hover:bg-white/[0.04] hover:text-[var(--text-primary)] disabled:opacity-40"
+                style={{ borderColor: 'var(--border-hairline)' }}
+                title="Ejecutar / previsualizar código (Ctrl+Enter)"
+              >
+                <Play className="h-3.5 w-3.5 text-emerald-400" />
+                Ejecutar
+              </button>
+              <button
+                disabled={isRunning}
+                onClick={() => void runCurrentMissionTests()}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-indigo-600 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-40"
+              >
+                <FlaskConical className="h-3.5 w-3.5" />
+                Comprobar
+              </button>
+            </div>
             <button
               onClick={() => setRightTab('hints')}
               className="flex w-full items-center justify-center gap-1.5 rounded-md border py-1.5 text-xs text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
