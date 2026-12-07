@@ -12,6 +12,7 @@ import type {
   GitAheadBehind,
   GitBranchList,
   GitCommitEntry,
+  GitCommitFileChange,
   GitIdentity,
   GithubRepoSummary,
   GithubUserProfile,
@@ -19,6 +20,7 @@ import type {
   GlobalSkillEntry,
   IdeSettings,
   InstalledZynkExtension,
+  LanguageCode,
   LspServerProbe,
   MarketplaceExtensionRecord,
   McpServerSummary,
@@ -44,7 +46,10 @@ import {
   registerMonacoTheme,
   registerWorkspaceSnippets,
   syncWorkspaceContextToMonaco,
+  type ParsedSnippetDef,
 } from './monacoSetup';
+import { detectDefaultLanguage } from './i18n';
+import { diagnoseError, type ErrorDiagnosis } from './errorDoctor';
 import {
   getActiveMonacoSelection,
   insertAtActiveMonacoCursor,
@@ -78,6 +83,8 @@ import {
   gitCheckoutBranch,
   gitCloneRepo,
   gitCommitDiff,
+  gitCommitFileDiff,
+  gitCommitFiles,
   gitCommitHistory,
   gitDiscardFile,
   gitFetchRepo,
@@ -87,6 +94,7 @@ import {
   githubListUserRepos,
   githubVerifyPat,
   gitInitAndCommit,
+  gitInitRecommended,
   gitListBranches,
   gitPullRepo,
   gitPushRepo,
@@ -114,6 +122,7 @@ import {
   searchWorkspaceFiles,
   sshCreateEntry,
   sshDeleteEntry,
+  sshDisconnectSession,
   sshListDir,
   sshReadFile,
   sshRenameEntry,
@@ -220,6 +229,10 @@ function buildInitialFiles(drafts: Record<string, string> = {}): Record<string, 
 
 interface ZynkStore {
   view: ActiveView;
+  language: LanguageCode;
+  runtimeBooted: boolean;
+  workspaceLoading: boolean;
+  workspaceLoadingLabel: string;
   themeId: string;
   themes: ZynkThemeDefinition[];
   appInfo: AppInfo | null;
@@ -273,6 +286,7 @@ interface ZynkStore {
   gitBranches: GitBranchList | null;
   gitAheadBehind: GitAheadBehind | null;
   gitCommits: GitCommitEntry[];
+  commitFilesByHash: Record<string, GitCommitFileChange[]>;
   gitDiffPreview: { filePath: string; targetAbsPath?: string; original: string; current: string } | null;
   gitIdentity: GitIdentity;
   githubPat: string | null;
@@ -296,6 +310,7 @@ interface ZynkStore {
   activeSshProfileId: string | null;
   sshConnected: boolean;
   sshConnecting: boolean;
+  sshWorkspaceMode: boolean;
   sshCurrentFolder: string;
   sshTree: WorkspaceTreeEntry[];
   sshChildCache: Record<string, WorkspaceTreeEntry[]>;
@@ -321,6 +336,9 @@ interface ZynkStore {
   lspServers: LspServerProbe[];
   mcpServers: McpServerSummary[];
   loadedSnippetsCount: number;
+  loadedSnippetsList: ParsedSnippetDef[];
+  lastErrorDiagnosis: ErrorDiagnosis | null;
+  aiRepairRequest: { id: number; prompt: string } | null;
 
   // Social & Cloud
   serverUrl: string;
@@ -352,6 +370,7 @@ interface ZynkStore {
 
   initRuntime: () => Promise<void>;
   setView: (view: ActiveView) => void;
+  setLanguage: (lang: LanguageCode) => void;
   enterIdeFromLanding: () => void;
   setThemeById: (id: string) => void;
   setExtensionOutputModal: (modal: { title: string; content: string } | null) => void;
@@ -430,6 +449,9 @@ interface ZynkStore {
   openSearchMatch: (match: WorkspaceSearchMatch) => Promise<void>;
   openGitDiff: (relPath: string) => Promise<void>;
   openGitCommitDiff: (hash: string) => Promise<void>;
+  loadGitCommitFiles: (hash: string) => Promise<GitCommitFileChange[]>;
+  openCommitFileDiff: (hash: string, relPath: string) => Promise<void>;
+  initGitRecommended: (opts?: { createGitignore?: boolean; initialCommit?: boolean }) => Promise<void>;
   closeGitDiff: () => void;
   cloneGithubRepo: (urlOrSlug: string, branch?: string, shallow?: boolean) => Promise<void>;
   pullWorkspaceGit: () => Promise<void>;
@@ -447,6 +469,11 @@ interface ZynkStore {
   execTerminalCommand: (cmd: string) => Promise<void>;
   toggleLongRunningProcess: () => Promise<void>;
   appendConsoleLog: (level: ConsoleEntry['level'], text: string) => void;
+  analyzeErrorForDoctor: (rawError?: string) => void;
+  dismissErrorDoctor: () => void;
+  applyErrorDoctorFix: () => Promise<void>;
+  triggerAiErrorRepair: (errorText?: string) => void;
+  clearAiRepairRequest: () => void;
   commitWorkspaceGit: (message: string) => Promise<void>;
   toggleEditorRightPanel: () => void;
   applyAiPatchToWorkspace: (newCode: string) => Promise<void>;
@@ -474,6 +501,7 @@ interface ZynkStore {
   saveSshProfile: (profile: SshProfile) => Promise<void>;
   deleteSshProfile: (id: string) => Promise<void>;
   connectSshProfile: (profileId: string, overrideFolder?: string) => Promise<void>;
+  connectSshAsWorkspace: (profileId: string, overrideFolder?: string) => Promise<void>;
   disconnectSsh: () => void;
   setSshFolder: (folderPath: string) => Promise<void>;
   refreshSshTree: () => Promise<void>;
@@ -525,6 +553,10 @@ const INITIAL_VIEW: ActiveView =
 
 export const useZynkStore = create<ZynkStore>((set, get) => ({
   view: INITIAL_VIEW,
+  language: detectDefaultLanguage(),
+  runtimeBooted: false,
+  workspaceLoading: false,
+  workspaceLoadingLabel: '',
   ideSidebarTab: 'explorer',
   learnSubView: 'overview',
   themeId: 'zynk-obsidian',
@@ -575,6 +607,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   gitBranches: null,
   gitAheadBehind: null,
   gitCommits: [],
+  commitFilesByHash: {},
   gitDiffPreview: null,
   gitIdentity: { name: '', email: '' },
   githubPat: null,
@@ -596,6 +629,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   activeSshProfileId: null,
   sshConnected: false,
   sshConnecting: false,
+  sshWorkspaceMode: false,
   sshCurrentFolder: '~',
   sshTree: [],
   sshChildCache: {},
@@ -618,6 +652,9 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   lspServers: [],
   mcpServers: [],
   loadedSnippetsCount: 0,
+  loadedSnippetsList: [],
+  lastErrorDiagnosis: null,
+  aiRepairRequest: null,
 
   serverUrl: DEFAULT_SERVER_URL,
   authToken: null,
@@ -652,180 +689,203 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   toasts: [],
 
   initRuntime: async () => {
-    const [info, snap, recent, globalSkills, lsp, gitIdentity, sshList] = await Promise.all([
-      getAppInfo(),
-      dbLoadSnapshot(),
-      dbListRecentWorkspaces().catch(() => []),
-      extScanGlobalAntigravity().catch(() => []),
-      lspDetectServers().catch(() => []),
-      gitGetIdentity().catch(() => ({ name: '', email: '' })),
-      dbListSshProfiles().catch(() => []),
-    ]);
+    try {
+      const [info, snap, recent, globalSkills, lsp, gitIdentity, sshList] = await Promise.all([
+        getAppInfo(),
+        dbLoadSnapshot(),
+        dbListRecentWorkspaces().catch(() => []),
+        extScanGlobalAntigravity().catch(() => []),
+        lspDetectServers().catch(() => []),
+        gitGetIdentity().catch(() => ({ name: '', email: '' })),
+        dbListSshProfiles().catch(() => []),
+      ]);
 
-    if (snap) {
-      const savedThemeId = snap.settings.theme_id || 'zynk-obsidian';
-      const foundTheme =
-        get().themes.find((t) => t.id === savedThemeId) ?? BUILTIN_THEMES[0];
-      applyThemeCss(foundTheme);
+      if (snap) {
+        const savedThemeId = snap.settings.theme_id || 'zynk-obsidian';
+        const foundTheme =
+          get().themes.find((t) => t.id === savedThemeId) ?? BUILTIN_THEMES[0];
+        applyThemeCss(foundTheme);
 
-      let aiCfg = DEFAULT_AI_CONFIG;
-      if (snap.settings.ai_config) {
-        try {
-          aiCfg = { ...DEFAULT_AI_CONFIG, ...JSON.parse(snap.settings.ai_config) };
-        } catch {
-          // ignore
+        let aiCfg = DEFAULT_AI_CONFIG;
+        if (snap.settings.ai_config) {
+          try {
+            aiCfg = { ...DEFAULT_AI_CONFIG, ...JSON.parse(snap.settings.ai_config) };
+          } catch {
+            // ignore
+          }
+        }
+
+        let disabledExts: string[] = [];
+        if (snap.settings.disabled_exts) {
+          try {
+            disabledExts = JSON.parse(snap.settings.disabled_exts) as string[];
+          } catch {
+            // ignore
+          }
+        }
+
+        let parsedUser: ServerUser | null = null;
+        if (snap.userJson) {
+          try {
+            parsedUser = JSON.parse(snap.userJson) as ServerUser;
+          } catch {
+            // ignore
+          }
+        }
+
+        let ghUser: GithubUserProfile | null = null;
+        if (snap.settings.github_user_json) {
+          try {
+            ghUser = JSON.parse(snap.settings.github_user_json) as GithubUserProfile;
+          } catch {
+            // ignore
+          }
+        }
+        const ghPat = snap.settings.github_pat || null;
+
+        let parsedIdeSettings = DEFAULT_IDE_SETTINGS;
+        if (snap.settings.ide_settings) {
+          try {
+            parsedIdeSettings = { ...DEFAULT_IDE_SETTINGS, ...JSON.parse(snap.settings.ide_settings) };
+          } catch {
+            // ignore
+          }
+        }
+
+        const savedLang = snap.settings.ide_language as LanguageCode | undefined;
+        const nextLang: LanguageCode =
+          savedLang && ['es', 'en', 'fr', 'pt', 'de'].includes(savedLang)
+            ? savedLang
+            : detectDefaultLanguage();
+
+        set({
+          appInfo: info,
+          language: nextLang,
+          recentWorkspaces: recent,
+          sshProfiles: sshList,
+          globalAntigravitySkills: globalSkills,
+          lspServers: lsp,
+          gitIdentity,
+          githubPat: ghPat,
+          githubUser: ghUser,
+          themeId: foundTheme.id,
+          iconStyle: snap.settings.icon_style === 'mono' ? 'mono' : 'colored',
+          pureCodeMode: snap.settings.pure_code_mode === 'true',
+          ideSettings: parsedIdeSettings,
+          editorRightOpen: snap.settings.ai_panel_open !== 'false',
+          disabledExtensionIds: disabledExts,
+          xp: snap.xp,
+          currentStreak: snap.currentStreak,
+          completedMissionIds: snap.completedMissionIds,
+          filesByMission: buildInitialFiles(snap.missionDrafts),
+          notesByMission: snap.missionNotes,
+          serverUrl: DEFAULT_SERVER_URL,
+          authToken: snap.authToken,
+          currentUser: parsedUser,
+          aiConfig: aiCfg,
+        });
+
+        if (snap.authToken) {
+          void get().refreshSocialData();
+        }
+        if (ghPat) {
+          void githubListUserRepos(ghPat)
+            .then((repos) => set({ githubRepos: repos }))
+            .catch(() => {});
+        }
+      } else {
+        const savedWebTheme = loadWebSetting('theme_id');
+        const webTheme = savedWebTheme
+          ? get().themes.find((t) => t.id === savedWebTheme) ?? BUILTIN_THEMES[0]
+          : BUILTIN_THEMES[0];
+        applyThemeCss(webTheme);
+
+        let webAi = DEFAULT_AI_CONFIG;
+        const savedWebAi = loadWebSetting('ai_config');
+        if (savedWebAi) {
+          try {
+            webAi = { ...DEFAULT_AI_CONFIG, ...JSON.parse(savedWebAi) };
+          } catch {
+            // ignore
+          }
+        }
+
+        let webDisabled: string[] = [];
+        const savedDisabled = loadWebSetting('disabled_exts');
+        if (savedDisabled) {
+          try {
+            webDisabled = JSON.parse(savedDisabled) as string[];
+          } catch {
+            // ignore
+          }
+        }
+
+        let webGhUser: GithubUserProfile | null = null;
+        const savedGhUser = loadWebSetting('github_user_json');
+        if (savedGhUser) {
+          try {
+            webGhUser = JSON.parse(savedGhUser) as GithubUserProfile;
+          } catch {
+            // ignore
+          }
+        }
+        const webGhPat = loadWebSetting('github_pat');
+        let webIdeSettings = DEFAULT_IDE_SETTINGS;
+        const savedIde = loadWebSetting('ide_settings');
+        if (savedIde) {
+          try {
+            webIdeSettings = { ...DEFAULT_IDE_SETTINGS, ...JSON.parse(savedIde) };
+          } catch {
+            // ignore
+          }
+        }
+
+        const savedWebLang = loadWebSetting('ide_language') as LanguageCode | null;
+        const nextWebLang: LanguageCode =
+          savedWebLang && ['es', 'en', 'fr', 'pt', 'de'].includes(savedWebLang)
+            ? savedWebLang
+            : detectDefaultLanguage();
+
+        set({
+          appInfo: info,
+          language: nextWebLang,
+          recentWorkspaces: recent,
+          sshProfiles: sshList,
+          globalAntigravitySkills: globalSkills,
+          lspServers: lsp,
+          gitIdentity,
+          githubPat: webGhPat,
+          githubUser: webGhUser,
+          themeId: webTheme.id,
+          iconStyle: loadWebSetting('icon_style') === 'mono' ? 'mono' : 'colored',
+          pureCodeMode: loadWebSetting('pure_code_mode') === 'true',
+          ideSettings: webIdeSettings,
+          editorRightOpen: loadWebSetting('ai_panel_open') !== 'false',
+          disabledExtensionIds: webDisabled,
+          serverUrl: DEFAULT_SERVER_URL,
+          aiConfig: webAi,
+        });
+
+        if (webGhPat) {
+          void githubListUserRepos(webGhPat)
+            .then((repos) => set({ githubRepos: repos }))
+            .catch(() => {});
         }
       }
 
-      let disabledExts: string[] = [];
-      if (snap.settings.disabled_exts) {
-        try {
-          disabledExts = JSON.parse(snap.settings.disabled_exts) as string[];
-        } catch {
-          // ignore
-        }
+      await get().reloadExtensions();
+      void get().refreshMarketplace();
+      if (isTauriEnvironment()) {
+        void get().checkForAppUpdates(true);
       }
-
-      let parsedUser: ServerUser | null = null;
-      if (snap.userJson) {
-        try {
-          parsedUser = JSON.parse(snap.userJson) as ServerUser;
-        } catch {
-          // ignore
-        }
-      }
-
-      let ghUser: GithubUserProfile | null = null;
-      if (snap.settings.github_user_json) {
-        try {
-          ghUser = JSON.parse(snap.settings.github_user_json) as GithubUserProfile;
-        } catch {
-          // ignore
-        }
-      }
-      const ghPat = snap.settings.github_pat || null;
-
-      let parsedIdeSettings = DEFAULT_IDE_SETTINGS;
-      if (snap.settings.ide_settings) {
-        try {
-          parsedIdeSettings = { ...DEFAULT_IDE_SETTINGS, ...JSON.parse(snap.settings.ide_settings) };
-        } catch {
-          // ignore
-        }
-      }
-
-      set({
-        appInfo: info,
-        recentWorkspaces: recent,
-        sshProfiles: sshList,
-        globalAntigravitySkills: globalSkills,
-        lspServers: lsp,
-        gitIdentity,
-        githubPat: ghPat,
-        githubUser: ghUser,
-        themeId: foundTheme.id,
-        iconStyle: snap.settings.icon_style === 'mono' ? 'mono' : 'colored',
-        pureCodeMode: snap.settings.pure_code_mode === 'true',
-        ideSettings: parsedIdeSettings,
-        editorRightOpen: snap.settings.ai_panel_open !== 'false',
-        disabledExtensionIds: disabledExts,
-        xp: snap.xp,
-        currentStreak: snap.currentStreak,
-        completedMissionIds: snap.completedMissionIds,
-        filesByMission: buildInitialFiles(snap.missionDrafts),
-        notesByMission: snap.missionNotes,
-        serverUrl: DEFAULT_SERVER_URL,
-        authToken: snap.authToken,
-        currentUser: parsedUser,
-        aiConfig: aiCfg,
-      });
-
-      if (snap.authToken) {
-        void get().refreshSocialData();
-      }
-      if (ghPat) {
-        void githubListUserRepos(ghPat)
-          .then((repos) => set({ githubRepos: repos }))
-          .catch(() => {});
-      }
-    } else {
-      const savedWebTheme = loadWebSetting('theme_id');
-      const webTheme = savedWebTheme
-        ? get().themes.find((t) => t.id === savedWebTheme) ?? BUILTIN_THEMES[0]
-        : BUILTIN_THEMES[0];
-      applyThemeCss(webTheme);
-
-      let webAi = DEFAULT_AI_CONFIG;
-      const savedWebAi = loadWebSetting('ai_config');
-      if (savedWebAi) {
-        try {
-          webAi = { ...DEFAULT_AI_CONFIG, ...JSON.parse(savedWebAi) };
-        } catch {
-          // ignore
-        }
-      }
-
-      let webDisabled: string[] = [];
-      const savedDisabled = loadWebSetting('disabled_exts');
-      if (savedDisabled) {
-        try {
-          webDisabled = JSON.parse(savedDisabled) as string[];
-        } catch {
-          // ignore
-        }
-      }
-
-      let webGhUser: GithubUserProfile | null = null;
-      const savedGhUser = loadWebSetting('github_user_json');
-      if (savedGhUser) {
-        try {
-          webGhUser = JSON.parse(savedGhUser) as GithubUserProfile;
-        } catch {
-          // ignore
-        }
-      }
-      const webGhPat = loadWebSetting('github_pat');
-      let webIdeSettings = DEFAULT_IDE_SETTINGS;
-      const savedIde = loadWebSetting('ide_settings');
-      if (savedIde) {
-        try {
-          webIdeSettings = { ...DEFAULT_IDE_SETTINGS, ...JSON.parse(savedIde) };
-        } catch {
-          // ignore
-        }
-      }
-
-      set({
-        appInfo: info,
-        recentWorkspaces: recent,
-        sshProfiles: sshList,
-        globalAntigravitySkills: globalSkills,
-        lspServers: lsp,
-        gitIdentity,
-        githubPat: webGhPat,
-        githubUser: webGhUser,
-        themeId: webTheme.id,
-        iconStyle: loadWebSetting('icon_style') === 'mono' ? 'mono' : 'colored',
-        pureCodeMode: loadWebSetting('pure_code_mode') === 'true',
-        ideSettings: webIdeSettings,
-        editorRightOpen: loadWebSetting('ai_panel_open') !== 'false',
-        disabledExtensionIds: webDisabled,
-        serverUrl: DEFAULT_SERVER_URL,
-        aiConfig: webAi,
-      });
-
-      if (webGhPat) {
-        void githubListUserRepos(webGhPat)
-          .then((repos) => set({ githubRepos: repos }))
-          .catch(() => {});
-      }
+    } finally {
+      set({ runtimeBooted: true });
     }
+  },
 
-    await get().reloadExtensions();
-    void get().refreshMarketplace();
-    if (isTauriEnvironment()) {
-      void get().checkForAppUpdates(true);
-    }
+  setLanguage: (lang) => {
+    set({ language: lang });
+    void dbSaveSetting('ide_language', lang);
   },
 
   enterIdeFromLanding: () => {
@@ -1317,6 +1377,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   closeWorkspace: () =>
     set({
       workspaceRoot: null,
+      sshWorkspaceMode: false,
       workspaceTree: [],
       workspaceOpenFiles: [],
       workspaceActiveFile: null,
@@ -1326,11 +1387,15 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       workspaceScripts: [],
       gitSummary: null,
       gitBranches: null,
+      gitAheadBehind: null,
+      gitCommits: [],
+      commitFilesByHash: {},
       gitDiffPreview: null,
       searchResults: [],
       workspaceExtensions: null,
       mcpServers: [],
       loadedSnippetsCount: 0,
+      loadedSnippetsList: [],
       livePreviewOpen: false,
       workspaceCollabRoomId: null,
     }),
@@ -1352,65 +1417,44 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
             ? folder.slice('virtual://'.length)
             : folder.split(/[/\\]/).pop() || folder;
 
-      const [tree, gitSummary, gitBranches, extScan, mcpServers, tsContext, snippets] =
-        await Promise.all([
-          listWorkspaceTree(folder),
-          gitWorkspaceStatus(folder),
-          gitListBranches(folder).catch(() => null),
-          scanWorkspaceExtensions(folder),
-          mcpListServers(folder).catch(() => []),
-          loadWorkspaceTsContext(folder).catch(() => []),
-          loadWorkspaceSnippets(folder).catch(() => []),
-        ]);
+      set({
+        view: 'editor',
+        ideSidebarTab: 'explorer',
+        sshWorkspaceMode: false,
+        workspaceLoading: true,
+        workspaceLoadingLabel: folderName,
+      });
 
-      syncWorkspaceContextToMonaco(tsContext);
+      // Phase 1: fast tree & instant editor ready
+      const tree = await listWorkspaceTree(folder);
 
-      // Extract npm scripts & Cargo shortcuts automatically
-      const scripts: { name: string; command: string; source: 'npm' | 'cargo' }[] = [];
-      const pkgCtx = tsContext.find((f) => f.path === 'package.json');
-      if (pkgCtx) {
-        try {
-          const pkg = JSON.parse(pkgCtx.content) as { scripts?: Record<string, string> };
-          for (const key of Object.keys(pkg.scripts ?? {})) {
-            scripts.push({ name: key, command: `npm run ${key}`, source: 'npm' });
-          }
-        } catch {
-          // ignore
-        }
-      }
+      const initialScripts: { name: string; command: string; source: 'npm' | 'cargo' }[] = [];
       if (tree.some((e) => !e.isDir && e.name === 'Cargo.toml')) {
-        scripts.push(
+        initialScripts.push(
           { name: 'cargo check', command: 'cargo check', source: 'cargo' },
           { name: 'cargo run', command: 'cargo run', source: 'cargo' },
           { name: 'cargo test', command: 'cargo test', source: 'cargo' }
         );
       }
 
-      await dbRecordRecentWorkspace(folder, folderName).catch(() => {});
-      const recent = await dbListRecentWorkspaces().catch(() => []);
-
       set({
-        view: 'editor',
-        ideSidebarTab: 'explorer',
         workspaceRoot: folder,
-        recentWorkspaces: recent,
         workspaceTree: tree,
         workspaceOpenFiles: [],
         workspaceActiveFile: null,
+        workspacePreviewFile: null,
         workspaceSplitFile: null,
-        workspaceScripts: scripts,
-        gitSummary,
-        gitBranches,
+        workspaceSplitOpenFiles: [],
+        workspaceScripts: initialScripts,
+        gitSummary: null,
+        gitBranches: null,
+        gitAheadBehind: null,
+        gitCommits: [],
+        commitFilesByHash: {},
         gitDiffPreview: null,
         searchResults: [],
-        workspaceExtensions: extScan,
-        activeSkillNames: extScan?.skills.map((s) => s.name) ?? [],
-        mcpServers,
       });
 
-      await get().reloadExtensions(snippets);
-
-      // Open default entry file cleanly so editor is immediately ready
       const findStarter = (entries: WorkspaceTreeEntry[]): string | null => {
         const preferred = ['src/index.ts', 'index.ts', 'index.mjs', 'main.ts', 'src/main.rs', 'README.md'];
         const flat: string[] = [];
@@ -1432,8 +1476,69 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         await get().openWorkspaceFile(firstFile);
       }
 
+      set({ workspaceLoading: false, workspaceLoadingLabel: '' });
       get().pushToast('info', `Proyecto abierto: ${folderName}`);
+
+      // Record recents non-blocking
+      void dbRecordRecentWorkspace(folder, folderName)
+        .then(() => dbListRecentWorkspaces())
+        .then((recent) => set({ recentWorkspaces: recent }))
+        .catch(() => {});
+
+      // Phase 2: background indexing (Git, TS context, extensions, MCP, snippets)
+      void Promise.all([
+        gitWorkspaceStatus(folder),
+        gitListBranches(folder).catch(() => null),
+        gitAheadBehind(folder).catch(() => null),
+        gitCommitHistory(folder, 15).catch(() => []),
+        scanWorkspaceExtensions(folder),
+        mcpListServers(folder).catch(() => []),
+        loadWorkspaceTsContext(folder).catch(() => []),
+        loadWorkspaceSnippets(folder).catch(() => []),
+      ])
+        .then(
+          async ([
+            gitSummary,
+            gitBranches,
+            aheadBehind,
+            commits,
+            extScan,
+            mcpServers,
+            tsContext,
+            snippets,
+          ]) => {
+            if (get().workspaceRoot !== folder) return;
+            syncWorkspaceContextToMonaco(tsContext);
+
+            const scripts = [...initialScripts];
+            const pkgCtx = tsContext.find((f) => f.path === 'package.json');
+            if (pkgCtx) {
+              try {
+                const pkg = JSON.parse(pkgCtx.content) as { scripts?: Record<string, string> };
+                for (const key of Object.keys(pkg.scripts ?? {})) {
+                  scripts.unshift({ name: key, command: `npm run ${key}`, source: 'npm' });
+                }
+              } catch {
+                // ignore
+              }
+            }
+
+            set({
+              workspaceScripts: scripts,
+              gitSummary,
+              gitBranches,
+              gitAheadBehind: aheadBehind,
+              gitCommits: commits,
+              workspaceExtensions: extScan,
+              activeSkillNames: extScan?.skills.map((s) => s.name) ?? [],
+              mcpServers,
+            });
+            await get().reloadExtensions(snippets);
+          }
+        )
+        .catch(() => {});
     } catch (err) {
+      set({ workspaceLoading: false, workspaceLoadingLabel: '' });
       get().pushToast('error', String(err));
     }
   },
@@ -1793,6 +1898,56 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
   },
 
+  loadGitCommitFiles: async (hash) => {
+    const root = get().workspaceRoot;
+    if (!root) return [];
+    const cached = get().commitFilesByHash[hash];
+    if (cached) return cached;
+    try {
+      const files = await gitCommitFiles(root, hash);
+      set((s) => ({
+        commitFilesByHash: { ...s.commitFilesByHash, [hash]: files },
+      }));
+      return files;
+    } catch (err) {
+      get().pushToast('error', String(err));
+      return [];
+    }
+  },
+
+  openCommitFileDiff: async (hash, relPath) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      const [before, after] = await gitCommitFileDiff(root, hash, relPath);
+      set({
+        gitDiffPreview: {
+          filePath: `${relPath} (${hash.slice(0, 7)})`,
+          original: before,
+          current: after,
+        },
+      });
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  initGitRecommended: async (opts) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      const msg = await gitInitRecommended({
+        rootPath: root,
+        createGitignore: opts?.createGitignore ?? true,
+        initialCommit: opts?.initialCommit ?? true,
+      });
+      await get().refreshWorkspaceTree();
+      get().pushToast('success', msg);
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
   closeGitDiff: () => set({ gitDiffPreview: null }),
 
   updateWorkspaceFileContent: (content, targetPath) =>
@@ -1918,9 +2073,14 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         isRunning: false,
         consoleEntries: [...state.consoleEntries, ...entries].slice(-120),
       }));
+      if (res.stderr.trim()) {
+        get().analyzeErrorForDoctor(res.stderr.trim());
+      }
     } catch (err) {
       set({ isRunning: false });
-      get().pushToast('error', String(err));
+      const msg = String(err);
+      get().analyzeErrorForDoctor(msg);
+      get().pushToast('error', msg);
     }
   },
 
@@ -1935,10 +2095,15 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     try {
       const res = await runTerminalCommand(root, cmd);
       if (res.stdout.trim()) get().appendConsoleLog('stdout', res.stdout.trim());
-      if (res.stderr.trim()) get().appendConsoleLog('stderr', res.stderr.trim());
+      if (res.stderr.trim()) {
+        get().appendConsoleLog('stderr', res.stderr.trim());
+        get().analyzeErrorForDoctor(res.stderr.trim());
+      }
       await get().refreshWorkspaceTree();
     } catch (err) {
-      get().appendConsoleLog('stderr', `[${now}] ${String(err)}`);
+      const msg = `[${now}] ${String(err)}`;
+      get().appendConsoleLog('stderr', msg);
+      get().analyzeErrorForDoctor(msg);
     }
   },
 
@@ -1964,7 +2129,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
   },
 
-  appendConsoleLog: (level, text) =>
+  appendConsoleLog: (level, text) => {
     set((s) => ({
       consoleEntries: [
         ...s.consoleEntries,
@@ -1975,7 +2140,76 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           timestamp: new Date().toLocaleTimeString(),
         },
       ].slice(-120),
-    })),
+    }));
+    if (level === 'stderr') {
+      get().analyzeErrorForDoctor(text);
+    }
+  },
+
+  analyzeErrorForDoctor: (rawError) => {
+    const s = get();
+    const errText =
+      rawError?.trim() ||
+      [...s.consoleEntries].reverse().find((e) => e.level === 'stderr')?.text ||
+      '';
+    if (!errText) return;
+    const diagnosis = diagnoseError({
+      rawError: errText,
+      activeFile: s.workspaceActiveFile,
+      workspaceFiles: s.workspaceFileContents,
+    });
+    if (diagnosis) {
+      set({ lastErrorDiagnosis: diagnosis });
+    }
+  },
+
+  dismissErrorDoctor: () => set({ lastErrorDiagnosis: null }),
+
+  applyErrorDoctorFix: async () => {
+    const s = get();
+    const diag = s.lastErrorDiagnosis;
+    if (!diag?.autoFix) return;
+    const fix = diag.autoFix;
+    if (fix.kind === 'prependImport') {
+      const current = s.workspaceFileContents[fix.filePath] ?? '';
+      if (!current.includes(fix.line)) {
+        s.updateWorkspaceFileContent(`${fix.line}\n${current}`, fix.filePath);
+        await s.saveFileByPath(fix.filePath, false);
+      }
+      set({ lastErrorDiagnosis: null });
+      get().pushToast('success', diag.autoFixLabel ?? 'Importación añadida automáticamente');
+    } else if (fix.kind === 'replaceFile') {
+      s.updateWorkspaceFileContent(fix.nextContent, fix.filePath);
+      await s.saveFileByPath(fix.filePath, false);
+      set({ lastErrorDiagnosis: null });
+      get().pushToast('success', diag.autoFixLabel ?? 'Archivo corregido');
+    } else if (fix.kind === 'terminalCmd') {
+      set({ lastErrorDiagnosis: null, consoleOpen: true, consoleTab: 'output' });
+      await s.execTerminalCommand(fix.command);
+    }
+  },
+
+  triggerAiErrorRepair: (errorText) => {
+    const s = get();
+    const raw =
+      errorText?.trim() ||
+      s.lastErrorDiagnosis?.rawError ||
+      [...s.consoleEntries].reverse().find((e) => e.level === 'stderr')?.text ||
+      '';
+    const fileLabel = s.workspaceActiveFile?.split(/[/\\]/).pop() ?? 'archivo activo';
+    const prompt = raw
+      ? `Analiza y corrige este error en ${fileLabel}, explicando la causa y aplicando un Diff limpio:\n\`\`\`\n${raw.slice(0, 1200)}\n\`\`\``
+      : `Revisa el archivo ${fileLabel} en busca de errores de sintaxis o tipos y propón un Diff de reparación.`;
+    set({
+      view: 'editor',
+      pureCodeMode: false,
+      editorRightOpen: true,
+      lastErrorDiagnosis: null,
+      aiRepairRequest: { id: Date.now(), prompt },
+    });
+  },
+
+  clearAiRepairRequest: () => set({ aiRepairRequest: null }),
 
   cloneGithubRepo: async (urlOrSlug, branch, shallow = true) => {
     const pat = get().githubPat;
@@ -2183,7 +2417,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       const wsSnippets =
         workspaceSnippetsOverride ??
         (s.workspaceRoot ? await loadWorkspaceSnippets(s.workspaceRoot).catch(() => []) : []);
-      const snippetCount = registerWorkspaceSnippets([...wsSnippets, ...hostResult.contributedSnippets]);
+      const snippetReg = registerWorkspaceSnippets([...wsSnippets, ...hostResult.contributedSnippets]);
 
       const mergedThemes = [
         ...BUILTIN_THEMES,
@@ -2198,7 +2432,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         extensionStatusBadges: hostResult.statusBadges,
         extensionEditorActions: hostResult.editorActions,
         extensionLogs: hostResult.logs,
-        loadedSnippetsCount: snippetCount,
+        loadedSnippetsCount: snippetReg.count,
+        loadedSnippetsList: snippetReg.snippets,
         themes: mergedThemes,
       });
     } catch (err) {
@@ -2261,10 +2496,12 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         await dbSaveSshProfile(updated).catch(() => {});
       }
       const latestProfiles = await dbListSshProfiles().catch(() => get().sshProfiles);
+      const shouldOwnWorkspace = !get().workspaceRoot;
       set({
         sshProfiles: latestProfiles,
         sshConnected: true,
         sshConnecting: false,
+        sshWorkspaceMode: shouldOwnWorkspace || get().sshWorkspaceMode,
         sshCurrentFolder: resolvedFolder,
         sshTree: entries,
         sshChildCache: {},
@@ -2277,14 +2514,31 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
   },
 
-  disconnectSsh: () =>
+  connectSshAsWorkspace: async (profileId, overrideFolder) => {
+    const dirtyRoot = get().workspaceRoot;
+    if (dirtyRoot) {
+      await get().saveAllDirtyFiles(true);
+    }
+    set({
+      view: 'editor',
+      ideSidebarTab: 'explorer',
+      workspaceRoot: null,
+      sshWorkspaceMode: true,
+    });
+    await get().connectSshProfile(profileId, overrideFolder);
+  },
+
+  disconnectSsh: () => {
+    void sshDisconnectSession();
     set({
       sshConnected: false,
       sshConnecting: false,
+      sshWorkspaceMode: false,
       sshTree: [],
       sshChildCache: {},
       sshError: null,
-    }),
+    });
+  },
 
   setSshFolder: async (folderPath) => {
     const id = get().activeSshProfileId;

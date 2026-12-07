@@ -1,9 +1,17 @@
+use crate::cmd_util::silent_command;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitFileChange {
+    pub status: String,
+    pub path: String,
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -151,7 +159,7 @@ fn infer_repo_folder_name(url: &str) -> String {
 #[tauri::command]
 pub fn git_get_identity() -> GitIdentity {
     let read_cfg = |key: &str| -> String {
-        Command::new("git")
+        silent_command("git")
             .args(["config", "--global", "--get", key])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -170,11 +178,11 @@ pub fn git_set_identity(name: String, email: String) -> Result<(), String> {
     if clean_name.is_empty() || clean_email.is_empty() {
         return Err("Nombre y email Git obligatorios".to_string());
     }
-    let s1 = Command::new("git")
+    let s1 = silent_command("git")
         .args(["config", "--global", "user.name", clean_name])
         .status()
         .map_err(|e| e.to_string())?;
-    let s2 = Command::new("git")
+    let s2 = silent_command("git")
         .args(["config", "--global", "user.email", clean_email])
         .status()
         .map_err(|e| e.to_string())?;
@@ -190,7 +198,7 @@ pub fn github_verify_pat(pat_token: String) -> Result<GithubUserProfile, String>
     if clean.is_empty() {
         return Err("Introduce un Personal Access Token de GitHub".to_string());
     }
-    let out = Command::new("curl")
+    let out = silent_command("curl")
         .args([
             "-sS",
             "--fail-with-body",
@@ -230,7 +238,7 @@ pub fn github_list_user_repos(pat_token: String) -> Result<Vec<GithubRepoSummary
     if clean.is_empty() {
         return Ok(Vec::new());
     }
-    let out = Command::new("curl")
+    let out = silent_command("curl")
         .args([
             "-sS",
             "-H",
@@ -299,7 +307,7 @@ pub fn git_clone_repo(
         },
     );
 
-    let mut cmd = Command::new("git");
+    let mut cmd = silent_command("git");
     let _guard = attach_git_auth(&mut cmd, pat_token.as_deref());
     cmd.arg("clone");
     if shallow.unwrap_or(true) {
@@ -334,7 +342,7 @@ pub fn git_clone_repo(
 
 #[tauri::command]
 pub fn git_pull_repo(root_path: String, pat_token: Option<String>) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = silent_command("git");
     let _guard = attach_git_auth(&mut cmd, pat_token.as_deref());
     let out = cmd
         .args(["-C", &root_path, "pull"])
@@ -355,7 +363,7 @@ pub fn git_pull_repo(root_path: String, pat_token: Option<String>) -> Result<Str
 
 #[tauri::command]
 pub fn git_push_repo(root_path: String, pat_token: Option<String>) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = silent_command("git");
     let _guard = attach_git_auth(&mut cmd, pat_token.as_deref());
     let out = cmd
         .args(["-C", &root_path, "push"])
@@ -375,7 +383,7 @@ pub fn git_push_repo(root_path: String, pat_token: Option<String>) -> Result<Str
 
     let stderr_first = String::from_utf8_lossy(&out.stderr).trim().to_string();
     if stderr_first.contains("no upstream branch") || stderr_first.contains("--set-upstream") {
-        let mut retry = Command::new("git");
+        let mut retry = silent_command("git");
         let _guard2 = attach_git_auth(&mut retry, pat_token.as_deref());
         let retry_out = retry
             .args(["-C", &root_path, "push", "-u", "origin", "HEAD"])
@@ -399,13 +407,13 @@ pub fn git_push_repo(root_path: String, pat_token: Option<String>) -> Result<Str
 
 #[tauri::command]
 pub fn git_list_branches(root_path: String) -> Result<GitBranchList, String> {
-    let curr_out = Command::new("git")
+    let curr_out = silent_command("git")
         .args(["-C", &root_path, "rev-parse", "--abbrev-ref", "HEAD"])
         .output()
         .map_err(|e| e.to_string())?;
     let current = String::from_utf8_lossy(&curr_out.stdout).trim().to_string();
 
-    let all_out = Command::new("git")
+    let all_out = silent_command("git")
         .args(["-C", &root_path, "branch", "--format=%(refname:short)"])
         .output()
         .map_err(|e| e.to_string())?;
@@ -434,7 +442,7 @@ pub fn git_checkout_branch(
     }
     args.push(clean);
 
-    let out = Command::new("git")
+    let out = silent_command("git")
         .args(&args)
         .output()
         .map_err(|e| e.to_string())?;
@@ -451,11 +459,11 @@ pub fn git_stage_file(root_path: String, rel_path: String, stage: bool) -> Resul
         return Err("Ruta de archivo inválida".to_string());
     }
     let out = if stage {
-        Command::new("git")
+        silent_command("git")
             .args(["-C", &root_path, "add", "--", clean])
             .output()
     } else {
-        Command::new("git")
+        silent_command("git")
             .args(["-C", &root_path, "restore", "--staged", "--", clean])
             .output()
     }
@@ -473,12 +481,12 @@ pub fn git_discard_file(root_path: String, rel_path: String) -> Result<(), Strin
     if clean.is_empty() || clean.starts_with('-') {
         return Err("Ruta de archivo inválida".to_string());
     }
-    let out = Command::new("git")
+    let out = silent_command("git")
         .args(["-C", &root_path, "checkout", "--", clean])
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
-        let clean_out = Command::new("git")
+        let clean_out = silent_command("git")
             .args(["-C", &root_path, "clean", "-f", "--", clean])
             .output()
             .map_err(|e| e.to_string())?;
@@ -492,7 +500,7 @@ pub fn git_discard_file(root_path: String, rel_path: String) -> Result<(), Strin
 #[tauri::command]
 pub fn git_commit_history(root_path: String, limit: Option<u32>) -> Result<Vec<GitCommitEntry>, String> {
     let max_count = limit.unwrap_or(15).clamp(1, 50).to_string();
-    let out = Command::new("git")
+    let out = silent_command("git")
         .args([
             "-C",
             &root_path,
@@ -529,7 +537,7 @@ pub fn git_commit_diff(root_path: String, hash: String) -> Result<String, String
     if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("Hash de commit inválido".to_string());
     }
-    let out = Command::new("git")
+    let out = silent_command("git")
         .args(["-C", &root_path, "show", "--stat", "--patch", "--no-color", clean])
         .output()
         .map_err(|e| e.to_string())?;
@@ -541,7 +549,7 @@ pub fn git_commit_diff(root_path: String, hash: String) -> Result<String, String
 
 #[tauri::command]
 pub fn git_ahead_behind(root_path: String) -> Result<GitAheadBehind, String> {
-    let remote_out = Command::new("git")
+    let remote_out = silent_command("git")
         .args(["-C", &root_path, "remote", "get-url", "origin"])
         .output()
         .ok();
@@ -550,7 +558,7 @@ pub fn git_ahead_behind(root_path: String) -> Result<GitAheadBehind, String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let counts_out = Command::new("git")
+    let counts_out = silent_command("git")
         .args([
             "-C",
             &root_path,
@@ -582,7 +590,7 @@ pub fn git_ahead_behind(root_path: String) -> Result<GitAheadBehind, String> {
 
 #[tauri::command]
 pub fn git_fetch_repo(root_path: String, pat_token: Option<String>) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = silent_command("git");
     let _guard = attach_git_auth(&mut cmd, pat_token.as_deref());
     let out = cmd
         .args(["-C", &root_path, "fetch", "--all", "--prune"])
@@ -614,7 +622,7 @@ pub fn github_create_repo(
     })
     .to_string();
 
-    let out = Command::new("curl")
+    let out = silent_command("curl")
         .args([
             "-sS",
             "-X",
@@ -663,19 +671,19 @@ pub fn github_create_repo(
         let clean_root = root.trim();
         if !clean_root.is_empty() {
             if !Path::new(clean_root).join(".git").exists() {
-                let _ = Command::new("git").args(["-C", clean_root, "init"]).output();
-                let _ = Command::new("git").args(["-C", clean_root, "add", "-A"]).output();
-                let _ = Command::new("git")
+                let _ = silent_command("git").args(["-C", clean_root, "init"]).output();
+                let _ = silent_command("git").args(["-C", clean_root, "add", "-A"]).output();
+                let _ = silent_command("git")
                     .args(["-C", clean_root, "commit", "-m", "Initial commit from ZynkIDE"])
                     .output();
             }
-            let _ = Command::new("git")
+            let _ = silent_command("git")
                 .args(["-C", clean_root, "remote", "remove", "origin"])
                 .output();
-            let _ = Command::new("git")
+            let _ = silent_command("git")
                 .args(["-C", clean_root, "remote", "add", "origin", &clone_url])
                 .output();
-            let mut push_cmd = Command::new("git");
+            let mut push_cmd = silent_command("git");
             let _guard = attach_git_auth(&mut push_cmd, Some(token));
             let _ = push_cmd
                 .args(["-C", clean_root, "push", "-u", "origin", "HEAD"])
@@ -690,4 +698,139 @@ pub fn github_create_repo(
         default_branch: parsed.default_branch.unwrap_or_else(|| "main".to_string()),
         updated_at: parsed.updated_at.unwrap_or_default(),
     })
+}
+
+#[tauri::command]
+pub fn git_commit_files(root_path: String, hash: String) -> Result<Vec<GitCommitFileChange>, String> {
+    let clean = hash.trim();
+    if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Hash de commit inválido".to_string());
+    }
+    let out = silent_command("git")
+        .args([
+            "-C",
+            &root_path,
+            "diff-tree",
+            "--root",
+            "--no-commit-id",
+            "--name-status",
+            "-r",
+            clean,
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut items = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(2, '\t');
+        if let (Some(st), Some(p)) = (parts.next(), parts.next()) {
+            let trimmed_p = p.trim();
+            if !trimmed_p.is_empty() {
+                items.push(GitCommitFileChange {
+                    status: st.trim().chars().next().unwrap_or('M').to_string(),
+                    path: trimmed_p.to_string(),
+                });
+            }
+        }
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+pub fn git_commit_file_diff(
+    root_path: String,
+    hash: String,
+    rel_path: String,
+) -> Result<(String, String), String> {
+    let clean_hash = hash.trim();
+    let clean_rel = rel_path.trim().replace('\\', "/");
+    if clean_hash.is_empty() || !clean_hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Hash de commit inválido".to_string());
+    }
+    if clean_rel.is_empty() || clean_rel.starts_with('-') {
+        return Err("Ruta inválida".to_string());
+    }
+
+    let parent_spec = format!("{clean_hash}^:{clean_rel}");
+    let commit_spec = format!("{clean_hash}:{clean_rel}");
+
+    let before_out = silent_command("git")
+        .args(["-C", &root_path, "show", &parent_spec])
+        .output()
+        .ok();
+    let after_out = silent_command("git")
+        .args(["-C", &root_path, "show", &commit_spec])
+        .output()
+        .ok();
+
+    let before = before_out
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    let after = after_out
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    Ok((before, after))
+}
+
+#[tauri::command]
+pub fn git_init_recommended(
+    root_path: String,
+    create_gitignore: bool,
+    initial_commit: bool,
+) -> Result<String, String> {
+    let clean = root_path.trim().strip_prefix(r"\\?\").unwrap_or(root_path.trim());
+    let root = Path::new(clean);
+    if !root.is_dir() {
+        return Err("Carpeta de proyecto inválida".to_string());
+    }
+
+    if create_gitignore && !root.join(".gitignore").exists() {
+        let mut ignore = String::from("# ZynkIDE recommended .gitignore\n.env\n.env.*\n.DS_Store\nThumbs.db\n");
+        if root.join("package.json").is_file() {
+            ignore.push_str("node_modules/\ndist/\nbuild/\n.vite/\n*.log\n");
+        }
+        if root.join("Cargo.toml").is_file() || root.join("src-tauri").is_dir() {
+            ignore.push_str("target/\n");
+        }
+        if root.join("requirements.txt").is_file() || root.join("pyproject.toml").is_file() {
+            ignore.push_str("__pycache__/\n.venv/\nvenv/\n*.pyc\n");
+        }
+        let _ = fs::write(root.join(".gitignore"), ignore);
+    }
+
+    if !root.join(".git").exists() {
+        let init = silent_command("git")
+            .args(["-C", clean, "init", "-b", "main"])
+            .output()
+            .map_err(|e| format!("No se pudo ejecutar git init: {e}"))?;
+        if !init.status.success() {
+            let fallback = silent_command("git")
+                .args(["-C", clean, "init"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !fallback.status.success() {
+                return Err(String::from_utf8_lossy(&fallback.stderr).trim().to_string());
+            }
+        }
+    }
+
+    if initial_commit {
+        let _ = silent_command("git").args(["-C", clean, "add", "-A"]).output();
+        let c = silent_command("git")
+            .args(["-C", clean, "commit", "-m", "chore: initial commit from ZynkIDE"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !c.status.success() {
+            let err_txt = String::from_utf8_lossy(&c.stderr).trim().to_string();
+            return Ok(format!("Repositorio Git creado en main (commit pendiente: {err_txt})"));
+        }
+    }
+
+    Ok("Repositorio Git inicializado en rama main".to_string())
 }

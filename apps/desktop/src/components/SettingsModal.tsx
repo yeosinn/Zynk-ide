@@ -12,9 +12,10 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import type { AiTutorConfig, AutoSaveMode } from '@zynkide/shared';
+import type { AiTutorConfig, AutoSaveMode, LanguageCode } from '@zynkide/shared';
 import { checkServerHealth } from '../core/apiClient';
 import { isTauriEnvironment } from '../core/bridge';
+import { LANGUAGE_LABELS, useT } from '../core/i18n';
 import { DEFAULT_IDE_SETTINGS, useZynkStore } from '../core/store';
 import { GitHubIcon } from './GitHubIcon';
 
@@ -23,6 +24,7 @@ type SettingsSection = 'files' | 'editor' | 'terminal' | 'github' | 'ai' | 'appe
 export function SettingsModal() {
   const {
     settingsOpen,
+    language,
     serverUrl,
     aiConfig,
     ideSettings,
@@ -34,6 +36,7 @@ export function SettingsModal() {
     updateAvailable,
     updateDownloading,
     setSettingsOpen,
+    setLanguage,
     setIconStyle,
     setPureCodeMode,
     updateIdeSettings,
@@ -146,10 +149,10 @@ export function SettingsModal() {
         >
           <div>
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Ajustes de ZynkIDE (Ctrl+,)
+              {useT().settingsTitle}
             </h2>
             <p className="text-[11px] text-[var(--text-muted)]">
-              Los ajustes de AutoSave, Editor y Terminal se aplican al instante.
+              AutoSave, Editor, Terminal & Language apply immediately.
             </p>
           </div>
 
@@ -605,10 +608,30 @@ export function SettingsModal() {
             )}
 
             {/* APPEARANCE, CLOUD & UPDATES */}
-            {showSection('appearance', 'apariencia iconos cloud servidor updater actualizar version') && (
+            {showSection('appearance', 'apariencia iconos idioma language español english cloud servidor updater actualizar version') && (
               <section className="space-y-4">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
-                  Apariencia, Zynk Cloud y Actualizaciones
+                  Apariencia, Idioma, Zynk Cloud y Actualizaciones
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[var(--text-secondary)]">{useT().languageLabel}</label>
+                  <select
+                    value={language}
+                    onChange={(e) => {
+                      const next = e.target.value as LanguageCode;
+                      setLanguage(next);
+                      pushToast('info', `${LANGUAGE_LABELS[next]}`);
+                    }}
+                    className="w-full rounded-md border px-2.5 py-1.5 outline-none"
+                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                  >
+                    {(Object.entries(LANGUAGE_LABELS) as [LanguageCode, string][]).map(([code, label]) => (
+                      <option key={code} value={code}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="space-y-1.5">

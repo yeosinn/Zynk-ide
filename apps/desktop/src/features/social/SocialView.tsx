@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { GitHubIcon } from '../../components/GitHubIcon';
 import { checkServerHealth } from '../../core/apiClient';
+import { useT } from '../../core/i18n';
 import { VIRTUAL_DEMO_ROOT } from '../../core/virtualWorkspace';
 import { createWorkspaceEntry, writeWorkspaceFile } from '../../core/bridge';
 import { useZynkStore } from '../../core/store';
@@ -62,6 +63,7 @@ export function SocialView() {
     setView,
     pushToast,
   } = useZynkStore();
+  const t = useT();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
@@ -155,7 +157,7 @@ export function SocialView() {
           <div>
             <h1 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
               <Users className="h-4 w-4 text-sky-400" />
-              Comunidad ZynkIDE
+              {t.navSocial} · ZynkIDE
             </h1>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
               Conecta con otros desarrolladores, comparte snippets en el IDE, programa en vivo con Live Share Yjs y desbloquea logros.

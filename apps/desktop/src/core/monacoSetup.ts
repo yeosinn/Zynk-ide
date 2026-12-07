@@ -141,7 +141,7 @@ export function syncWorkspaceContextToMonaco(files: WorkspaceContextFile[]) {
   ts.typescriptDefaults.setExtraLibs(libs);
 }
 
-interface ParsedSnippetDef {
+export interface ParsedSnippetDef {
   prefix: string;
   body: string;
   description: string;
@@ -159,7 +159,10 @@ function parseJsonc(raw: string): unknown {
 /**
  * Loads VS Code `.code-snippets` files into Monaco autocomplete providers.
  */
-export function registerWorkspaceSnippets(snippetFiles: CodeSnippetFile[]): number {
+export function registerWorkspaceSnippets(snippetFiles: CodeSnippetFile[]): {
+  count: number;
+  snippets: ParsedSnippetDef[];
+} {
   for (const d of snippetDisposables) {
     d.dispose();
   }
@@ -195,7 +198,7 @@ export function registerWorkspaceSnippets(snippetFiles: CodeSnippetFile[]): numb
     }
   }
 
-  if (parsedList.length === 0) return 0;
+  if (parsedList.length === 0) return { count: 0, snippets: [] };
 
   const languages = Array.from(new Set(parsedList.flatMap((s) => s.scopes)));
   for (const lang of languages) {
@@ -224,7 +227,7 @@ export function registerWorkspaceSnippets(snippetFiles: CodeSnippetFile[]): numb
     snippetDisposables.push(disposable);
   }
 
-  return parsedList.length;
+  return { count: parsedList.length, snippets: parsedList };
 }
 
 export function languageFromFilename(filename: string): string {

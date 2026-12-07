@@ -1,7 +1,7 @@
+use crate::cmd_util::silent_command;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const MAX_TREE_ENTRIES: usize = 350;
 const MAX_TREE_DEPTH: usize = 4;
@@ -370,14 +370,14 @@ pub fn git_workspace_status(root_path: String) -> Result<GitSummary, String> {
         });
     }
 
-    let branch_out = Command::new("git")
+    let branch_out = silent_command("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(&root)
         .output()
         .map_err(|e| format!("Git no disponible: {e}"))?;
     let branch = String::from_utf8_lossy(&branch_out.stdout).trim().to_string();
 
-    let status_out = Command::new("git")
+    let status_out = silent_command("git")
         .args(["status", "--short"])
         .current_dir(&root)
         .output()
@@ -399,7 +399,7 @@ pub fn git_workspace_status(root_path: String) -> Result<GitSummary, String> {
 pub fn git_init_and_commit(root_path: String, message: String) -> Result<String, String> {
     let root = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
     if !root.join(".git").exists() {
-        let init = Command::new("git")
+        let init = silent_command("git")
             .args(["init", "-b", "main"])
             .current_dir(&root)
             .output()
@@ -409,7 +409,7 @@ pub fn git_init_and_commit(root_path: String, message: String) -> Result<String,
         }
     }
 
-    let add = Command::new("git")
+    let add = silent_command("git")
         .args(["add", "."])
         .current_dir(&root)
         .output()
@@ -424,7 +424,7 @@ pub fn git_init_and_commit(root_path: String, message: String) -> Result<String,
         message
     };
 
-    let commit = Command::new("git")
+    let commit = silent_command("git")
         .args(["commit", "-m", &commit_msg])
         .current_dir(&root)
         .output()

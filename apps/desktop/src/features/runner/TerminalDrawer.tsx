@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -6,11 +6,14 @@ import {
   CircleX,
   RotateCw,
   Server,
+  Sparkles,
   Terminal as TerminalIcon,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { isTauriEnvironment } from '../../core/bridge';
+import { useT } from '../../core/i18n';
 import { useZynkStore } from '../../core/store';
 import { InteractiveTerminal } from './InteractiveTerminal';
 
@@ -37,21 +40,33 @@ export function TerminalDrawer({
     sshTerminalTrigger,
     testResultsByMission,
     activeMissionId,
+    lastErrorDiagnosis,
     setTerminalHeight,
     toggleConsole,
     toggleConsoleExpanded,
     setConsoleTab,
     clearConsole,
+    applyErrorDoctorFix,
+    triggerAiErrorRepair,
+    dismissErrorDoctor,
+    analyzeErrorForDoctor,
   } = useZynkStore();
+  const t = useT();
 
   const [ptyRestartToken, setPtyRestartToken] = useState(0);
   const [ptyMode, setPtyMode] = useState<'local' | 'ssh'>('local');
+
+  useEffect(() => {
+    if (sshTerminalTrigger > 0) {
+      setPtyMode('ssh');
+    }
+  }, [sshTerminalTrigger]);
 
   if (!consoleOpen) return null;
 
   const testResults = testResultsByMission[activeMissionId] ?? [];
   const activeSshProfile = sshProfiles.find((p) => p.id === activeSshProfileId) ?? null;
-  const isSshMode = ptyMode === 'ssh' || (sshTerminalTrigger > 0 && Boolean(activeSshProfile));
+  const isSshMode = ptyMode === 'ssh' && Boolean(activeSshProfile);
 
   const startHeightDrag = (startEvt: MouseEvent) => {
     startEvt.preventDefault();
@@ -96,7 +111,7 @@ export function TerminalDrawer({
                 : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
             }`}
           >
-            Salida
+            {t.tabOutput}
           </button>
 
           {showTerminalInput && (
@@ -108,7 +123,7 @@ export function TerminalDrawer({
                   : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
               }`}
             >
-              {isTauriEnvironment() ? 'Terminal PTY' : 'Shell Web'}
+              {isTauriEnvironment() ? t.tabTerminal : t.tabWebShell}
             </button>
           )}
 
@@ -152,11 +167,11 @@ export function TerminalDrawer({
                   setPtyRestartToken((n) => n + 1);
                 }}
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
-                  !isSshMode ? 'bg-indigo-600 text-white' : 'text-[var(--text-muted)]'
+                  !isSshMode ? 'bg-indigo-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                 }`}
               >
                 <TerminalIcon className="h-2.5 w-2.5" />
-                Local
+                {t.terminalLocal}
               </button>
               <button
                 onClick={() => {
@@ -164,11 +179,11 @@ export function TerminalDrawer({
                   setPtyRestartToken((n) => n + 1);
                 }}
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
-                  isSshMode ? 'bg-emerald-600 text-white' : 'text-[var(--text-muted)]'
+                  isSshMode ? 'bg-emerald-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                 }`}
               >
                 <Server className="h-2.5 w-2.5" />
-                SSH
+                {t.terminalSsh}
               </button>
             </div>
           )}
@@ -215,6 +230,7 @@ export function TerminalDrawer({
       {showTerminalInput && (
         <div className={consoleTab === 'terminal' ? 'min-h-0 flex-1' : 'hidden'}>
           <InteractiveTerminal
+            key={isSshMode ? `ssh-${activeSshProfile?.id ?? 'none'}` : 'local'}
             restartToken={ptyRestartToken}
             sshProfile={isSshMode ? activeSshProfile : null}
           />
@@ -223,6 +239,50 @@ export function TerminalDrawer({
 
       {consoleTab !== 'terminal' && (
         <div className="selectable-text flex-1 overflow-y-auto px-3 py-2 font-mono text-xs">
+          {consoleTab === 'output' && lastErrorDiagnosis && (
+            <div
+              className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 font-sans text-xs"
+              style={{
+                backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                borderColor: 'rgba(239, 68, 68, 0.35)',
+              }}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 font-semibold text-red-300">
+                  <Wrench className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.doctorTitle}: {lastErrorDiagnosis.title}</span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                  {lastErrorDiagnosis.explanation}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {lastErrorDiagnosis.autoFix && (
+                  <button
+                    onClick={() => void applyErrorDoctorFix()}
+                    className="flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-emerald-500"
+                  >
+                    <Wrench className="h-3 w-3" />
+                    {lastErrorDiagnosis.autoFixLabel ?? t.doctorFixAuto}
+                  </button>
+                )}
+                <button
+                  onClick={() => triggerAiErrorRepair(lastErrorDiagnosis.rawError)}
+                  className="flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-indigo-500"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {t.doctorFixAi}
+                </button>
+                <button
+                  onClick={dismissErrorDoctor}
+                  className="rounded p-1 text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                  title="Descartar"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           {consoleTab === 'tests' && showTestTab ? (
             testResults.length === 0 ? (
               <div className="text-[var(--text-muted)]">Pulsa Test para ejecutar la suite.</div>
@@ -262,8 +322,20 @@ export function TerminalDrawer({
                         : 'text-[var(--text-primary)]';
 
                 return (
-                  <div key={entry.id} className={`whitespace-pre-wrap leading-relaxed ${colorClass}`}>
-                    {entry.text}
+                  <div key={entry.id} className="group flex items-start justify-between gap-2">
+                    <div className={`min-w-0 flex-1 whitespace-pre-wrap leading-relaxed ${colorClass}`}>
+                      {entry.text}
+                    </div>
+                    {(entry.level === 'stderr' || entry.level === 'fail') && (
+                      <button
+                        onClick={() => analyzeErrorForDoctor(entry.text)}
+                        className="shrink-0 rounded border border-red-500/30 bg-red-500/10 px-1.5 py-0.5 font-sans text-[10px] text-red-300 opacity-80 transition hover:opacity-100"
+                        title={t.doctorExplain}
+                      >
+                        <Wrench className="inline h-2.5 w-2.5 mr-1" />
+                        {t.doctorExplain}
+                      </button>
+                    )}
                   </div>
                 );
               })}

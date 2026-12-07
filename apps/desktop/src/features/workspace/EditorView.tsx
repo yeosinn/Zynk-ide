@@ -16,6 +16,7 @@ import {
   GitFork,
   Globe,
   ListTree,
+  Loader2,
   PanelLeft,
   PanelRight,
   Play,
@@ -32,6 +33,7 @@ import {
 } from 'lucide-react';
 import { isTauriEnvironment, lspDocumentSymbols } from '../../core/bridge';
 import { createYjsCollabSession, type YjsCollabSession } from '../../core/apiClient';
+import { useT } from '../../core/i18n';
 import { languageFromFilename } from '../../core/monacoSetup';
 import { useZynkStore } from '../../core/store';
 import { CONTEXT_ICONS, type ContextMenuItem } from '../../components/ContextMenu';
@@ -385,6 +387,8 @@ export function EditorView({
     editorSplitPercent,
     ideSettings,
     workspaceRoot,
+    workspaceLoading,
+    workspaceLoadingLabel,
     recentWorkspaces,
     workspaceTree,
     workspaceOpenFiles,
@@ -401,6 +405,8 @@ export function EditorView({
     searchResults,
     gitDiffPreview,
     sshConnected,
+    sshWorkspaceMode,
+    sshCurrentFolder,
     processRunning,
     editorRightOpen,
     pureCodeMode,
@@ -451,6 +457,7 @@ export function EditorView({
     execTerminalCommand,
     pushToast,
   } = useZynkStore();
+  const t = useT();
 
   const sidebarRef = useRef<HTMLElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
@@ -564,7 +571,7 @@ export function EditorView({
     }
   };
 
-  if (!workspaceRoot && !sshViewBypass && !sshConnected && workspaceOpenFiles.length === 0) {
+  if (!workspaceRoot && !workspaceLoading && !sshViewBypass && !sshConnected && workspaceOpenFiles.length === 0) {
     return (
       <>
         <div className="flex h-full overflow-y-auto px-8 py-12">
@@ -725,8 +732,11 @@ export function EditorView({
     );
   }
 
+  const isSshPrimaryWorkspace = !workspaceRoot && (sshWorkspaceMode || sshConnected || sshViewBypass);
   const folderName = !workspaceRoot
-    ? 'Sin carpeta local'
+    ? sshConnected
+      ? `SSH:${sshCurrentFolder}`
+      : 'SSH Remoto'
     : workspaceRoot === 'virtual://zynk-starter'
       ? 'zynk-starter (demo)'
       : workspaceRoot.startsWith('virtual://')
@@ -829,7 +839,11 @@ export function EditorView({
               >
                 <div className="flex items-center gap-1">
                   {(['explorer', 'search', 'git'] as const).map((tabKey) => {
-                    const labels = { explorer: 'Archivos', search: 'Buscar', git: 'Git' };
+                    const labels = {
+                      explorer: t.tabFiles,
+                      search: t.tabSearch,
+                      git: t.tabGit,
+                    };
                     const active = ideSidebarTab === tabKey;
                     return (
                       <button
@@ -972,9 +986,18 @@ export function EditorView({
                         ]);
                       }
                     }}
-                    className="min-h-0 flex-1 overflow-y-auto py-1.5"
+                    className={
+                      isSshPrimaryWorkspace && !workspaceLoading
+                        ? 'hidden'
+                        : 'min-h-0 flex-1 overflow-y-auto py-1.5'
+                    }
                   >
-                    {!workspaceRoot ? (
+                    {workspaceLoading ? (
+                      <div className="flex items-center gap-2 p-3 text-xs text-[var(--text-secondary)]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
+                        <span>{t.loadingProject}</span>
+                      </div>
+                    ) : !workspaceRoot ? (
                       <div className="space-y-2 p-3 text-[11px] text-[var(--text-muted)]">
                         <div>No hay carpeta local abierta.</div>
                         {isTauriEnvironment() && (
@@ -993,7 +1016,7 @@ export function EditorView({
                     )}
                   </div>
 
-                  {workspaceScripts.length > 0 && (
+                  {workspaceScripts.length > 0 && !isSshPrimaryWorkspace && (
                     <div
                       className="shrink-0 border-t px-2.5 py-2"
                       style={{ borderColor: 'var(--border-hairline)' }}
@@ -1017,8 +1040,11 @@ export function EditorView({
                     </div>
                   )}
 
-                  {/* Remote SSH Explorer Section Docked Below Divider */}
-                  <SshExplorerSection containerHeightPx={sidebarPxHeight} />
+                  {/* Remote SSH Explorer Section */}
+                  <SshExplorerSection
+                    containerHeightPx={sidebarPxHeight}
+                    fullHeight={isSshPrimaryWorkspace}
+                  />
                 </>
               )}
 
@@ -1255,7 +1281,7 @@ export function EditorView({
                       ideSettings.defaultFileOpenTarget === 'splitRight' ? 'active' : 'splitRight',
                   })
                 }
-                className={`hidden items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition sm:flex ${
+                className={`hidden items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] transition sm:flex ${
                   ideSettings.defaultFileOpenTarget === 'splitRight'
                     ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300'
                     : 'border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -1263,17 +1289,17 @@ export function EditorView({
                 title="Cambiar si al hacer clic en un archivo se abre encima o a la derecha (Split)"
               >
                 <Columns2 className="h-2.5 w-2.5" />
-                {ideSettings.defaultFileOpenTarget === 'splitRight' ? 'Clic -> Derecha' : 'Clic -> Encima'}
+                {ideSettings.defaultFileOpenTarget === 'splitRight' ? t.clickRight : t.clickAbove}
               </button>
 
               {isPreviewableActive && (
                 <button
                   onClick={() => void openLivePreviewForFile(workspaceActiveFile)}
-                  className="flex items-center gap-1 rounded bg-emerald-600/20 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 transition hover:bg-emerald-600/30"
+                  className="flex items-center gap-1 whitespace-nowrap rounded bg-emerald-600/20 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 transition hover:bg-emerald-600/30"
                   title="Probar este archivo HTML/Markdown/SVG en vivo"
                 >
                   <Globe className="h-3 w-3" />
-                  Probar HTML
+                  {t.previewHtml}
                 </button>
               )}
 
@@ -1511,6 +1537,21 @@ export function EditorView({
             }}
             className="relative flex min-h-0 flex-1 overflow-hidden"
           >
+            {workspaceLoading && !workspaceActiveFile && (
+              <div
+                className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 backdrop-blur-[1px]"
+                style={{ backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 88%, transparent)' }}
+              >
+                <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
+                <div className="text-xs font-medium text-[var(--text-primary)]">{t.loadingProject}</div>
+                {workspaceLoadingLabel && (
+                  <div className="font-mono text-[11px] text-[var(--text-muted)]">
+                    {workspaceLoadingLabel}
+                  </div>
+                )}
+              </div>
+            )}
+
             {editorDropSide && (
               <div
                 className={`pointer-events-none absolute top-2 bottom-2 z-30 flex items-center justify-center rounded-lg border-2 border-dashed border-indigo-400/70 bg-indigo-500/15 text-xs font-medium text-indigo-200 backdrop-blur-[1px] ${

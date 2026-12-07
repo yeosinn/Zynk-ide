@@ -1,7 +1,7 @@
+use crate::cmd_util::silent_command;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -280,7 +280,7 @@ pub fn git_file_diff(root_path: String, rel_path: String) -> Result<(String, Str
     let current = fs::read_to_string(&target).unwrap_or_default();
 
     let head_spec = format!("HEAD:{}", effective_rel);
-    let out = Command::new("git")
+    let out = silent_command("git")
         .args(["-C", &root.to_string_lossy(), "show", &head_spec])
         .output();
 

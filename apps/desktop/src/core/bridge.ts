@@ -3,6 +3,7 @@ import type {
   GitAheadBehind,
   GitBranchList,
   GitCommitEntry,
+  GitCommitFileChange,
   GitIdentity,
   GithubRepoSummary,
   GithubUserProfile,
@@ -450,6 +451,34 @@ export async function gitCommitHistory(rootPath: string, limit = 15): Promise<Gi
 export async function gitCommitDiff(rootPath: string, hash: string): Promise<string> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return '';
   return tauriInvoke<string>('git_commit_diff', { rootPath, hash });
+}
+
+export async function gitCommitFiles(
+  rootPath: string,
+  hash: string
+): Promise<GitCommitFileChange[]> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return [];
+  return tauriInvoke<GitCommitFileChange[]>('git_commit_files', { rootPath, hash });
+}
+
+export async function gitCommitFileDiff(
+  rootPath: string,
+  hash: string,
+  relPath: string
+): Promise<[string, string]> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return ['', ''];
+  return tauriInvoke<[string, string]>('git_commit_file_diff', { rootPath, hash, relPath });
+}
+
+export async function gitInitRecommended(params: {
+  rootPath: string;
+  createGitignore: boolean;
+  initialCommit: boolean;
+}): Promise<string> {
+  if (isVirtualWorkspace(params.rootPath) || !isTauriEnvironment()) {
+    return 'Repositorio virtual listo';
+  }
+  return tauriInvoke<string>('git_init_recommended', params);
 }
 
 export async function gitAheadBehind(rootPath: string): Promise<GitAheadBehind> {
@@ -929,6 +958,11 @@ export async function sshRenameEntry(
     oldPath,
     newPath,
   });
+}
+
+export async function sshDisconnectSession(): Promise<void> {
+  if (!isTauriEnvironment()) return;
+  await tauriInvoke<void>('ssh_disconnect_session');
 }
 
 export async function sshDeleteEntry(

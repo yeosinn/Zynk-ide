@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { X } from 'lucide-react';
 import { isTauriEnvironment } from './core/bridge';
+import { useT } from './core/i18n';
 import { useZynkStore } from './core/store';
 import { TitleBar } from './components/TitleBar';
 import { ActivityRail } from './components/ActivityRail';
@@ -25,6 +26,7 @@ import {
 export function App() {
   const {
     view,
+    runtimeBooted,
     learnSubView,
     workspaceRoot,
     workspaceActiveFile,
@@ -47,6 +49,17 @@ export function App() {
     openLocalFolder,
     appendConsoleLog,
   } = useZynkStore();
+  const t = useT();
+
+  const startResize = (
+    dir: 'East' | 'North' | 'NorthWest' | 'South' | 'SouthEast' | 'SouthWest' | 'West'
+  ) => (e: MouseEvent) => {
+    if (!isTauriEnvironment() || e.button !== 0) return;
+    e.preventDefault();
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) =>
+      getCurrentWindow().startResizeDragging(dir)
+    );
+  };
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
@@ -213,9 +226,52 @@ export function App() {
   return (
     <div
       onContextMenu={handleGlobalContextMenu}
-      className="flex h-screen w-screen flex-col overflow-hidden"
+      className="relative flex h-screen w-screen flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
+      {/* Frameless Desktop Window Perimeter Resize Handles */}
+      {isTauriEnvironment() && (
+        <>
+          <div onMouseDown={startResize('North')} className="fixed left-3 right-12 top-0 z-[80] h-[3px] cursor-ns-resize" />
+          <div onMouseDown={startResize('South')} className="fixed bottom-0 left-3 right-3 z-[80] h-[4px] cursor-ns-resize" />
+          <div onMouseDown={startResize('West')} className="fixed bottom-3 left-0 top-9 z-[80] w-[4px] cursor-ew-resize" />
+          <div onMouseDown={startResize('East')} className="fixed bottom-3 right-0 top-9 z-[80] w-[4px] cursor-ew-resize" />
+          <div onMouseDown={startResize('NorthWest')} className="fixed left-0 top-0 z-[81] h-2 w-2 cursor-nwse-resize" />
+          <div onMouseDown={startResize('SouthWest')} className="fixed bottom-0 left-0 z-[81] h-2.5 w-2.5 cursor-nesw-resize" />
+          <div onMouseDown={startResize('SouthEast')} className="fixed bottom-0 right-0 z-[81] h-2.5 w-2.5 cursor-nwse-resize" />
+        </>
+      )}
+
+      {/* Boot Splash Screen while desktop/web runtime hydrates */}
+      {!runtimeBooted && (
+        <div
+          className="fixed inset-0 z-[95] flex flex-col items-center justify-center gap-5 select-none"
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 38%, rgba(99, 102, 241, 0.16), var(--bg-canvas) 68%)',
+          }}
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-indigo-500/35 bg-indigo-500/10 shadow-lg shadow-indigo-500/15">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" className="text-indigo-400">
+                <rect x="2.5" y="2.5" width="19" height="19" rx="4" stroke="currentColor" strokeWidth="1.75" opacity="0.45" />
+                <path d="M7.5 8H16.5L8 16H16.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </div>
+            <div>
+              <div className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                ZynkIDE
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">Open Source · Native Rust & Monaco</div>
+            </div>
+          </div>
+          <div className="h-1 w-48 overflow-hidden rounded-full bg-white/[0.06]">
+            <div className="h-full w-1/2 animate-pulse rounded-full bg-indigo-500" />
+          </div>
+          <p className="text-xs text-[var(--text-secondary)]">{t.loadingBoot}</p>
+        </div>
+      )}
+
       <TitleBar />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">

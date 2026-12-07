@@ -2,6 +2,10 @@ import { useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  FolderGit2,
   GitBranch,
   GitCommitHorizontal,
   GitFork,
@@ -12,6 +16,7 @@ import {
   RotateCcw,
   UploadCloud,
 } from 'lucide-react';
+import { useT } from '../../core/i18n';
 import { useZynkStore } from '../../core/store';
 import { FileIcon } from '../../components/FileIcon';
 
@@ -22,6 +27,7 @@ export function GitSourceControlPanel() {
     gitBranches,
     gitAheadBehind,
     gitCommits,
+    commitFilesByHash,
     gitDiffPreview,
     gitIdentity,
     githubUser,
@@ -36,8 +42,12 @@ export function GitSourceControlPanel() {
     commitWorkspaceGit,
     openGitDiff,
     openGitCommitDiff,
+    loadGitCommitFiles,
+    openCommitFileDiff,
+    initGitRecommended,
     createAndPublishGithubRepo,
   } = useZynkStore();
+  const t = useT();
 
   const [commitMsg, setCommitMsg] = useState('chore: update from ZynkIDE');
   const [newBranchName, setNewBranchName] = useState('');
@@ -49,6 +59,36 @@ export function GitSourceControlPanel() {
   const [repoPrivate, setRepoPrivate] = useState(true);
   const [publishing, setPublishing] = useState(false);
   const [showHistory, setShowHistory] = useState(true);
+  const [expandedCommitHash, setExpandedCommitHash] = useState<string | null>(null);
+  const [loadingCommitHash, setLoadingCommitHash] = useState<string | null>(null);
+  const [initGitignore, setInitGitignore] = useState(true);
+  const [initCommit, setInitCommit] = useState(true);
+  const [initializingGit, setInitializingGit] = useState(false);
+
+  const toggleExpandCommit = async (hash: string) => {
+    if (expandedCommitHash === hash) {
+      setExpandedCommitHash(null);
+      return;
+    }
+    setExpandedCommitHash(hash);
+    if (!commitFilesByHash[hash]) {
+      setLoadingCommitHash(hash);
+      try {
+        await loadGitCommitFiles(hash);
+      } finally {
+        setLoadingCommitHash((prev) => (prev === hash ? null : prev));
+      }
+    }
+  };
+
+  const handleInitGit = async () => {
+    setInitializingGit(true);
+    try {
+      await initGitRecommended({ createGitignore: initGitignore, initialCommit: initCommit });
+    } finally {
+      setInitializingGit(false);
+    }
+  };
 
   const lines = gitSummary?.summaryLines ?? [];
   const staged = lines.filter((line) => {
@@ -240,6 +280,48 @@ export function GitSourceControlPanel() {
 
       {/* Changes & History List */}
       <div className="flex-1 space-y-3 overflow-y-auto p-2 text-xs">
+        {workspaceRoot && gitSummary && !gitSummary.isRepo && (
+          <div
+            className="space-y-2 rounded-lg border p-3"
+            style={{
+              backgroundColor: 'rgba(99, 102, 241, 0.08)',
+              borderColor: 'rgba(99, 102, 241, 0.35)',
+            }}
+          >
+            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-indigo-300">
+              <FolderGit2 className="h-3.5 w-3.5 shrink-0" />
+              <span>{t.gitInitRecommended}</span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+              {t.gitInitDesc}
+            </p>
+            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                checked={initGitignore}
+                onChange={(e) => setInitGitignore(e.target.checked)}
+                className="accent-indigo-500"
+              />
+              {t.gitIncludeGitignore}
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                checked={initCommit}
+                onChange={(e) => setInitCommit(e.target.checked)}
+                className="accent-indigo-500"
+              />
+              {t.gitIncludeCommit}
+            </label>
+            <button
+              onClick={() => void handleInitGit()}
+              disabled={initializingGit}
+              className="mt-1 w-full rounded-md bg-indigo-600 py-1.5 text-[11px] font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {initializingGit ? '...' : t.gitInitBtn}
+            </button>
+          </div>
+        )}
         {staged.length > 0 && (
           <div className="space-y-1">
             <div className="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
@@ -333,31 +415,106 @@ export function GitSourceControlPanel() {
             >
               <span className="flex items-center gap-1">
                 <History className="h-3 w-3" />
-                Commits recientes ({gitCommits.length})
+                {t.gitCommitsRecent} ({gitCommits.length})
               </span>
+              {showHistory ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             </button>
             {showHistory && (
-              <div className="space-y-0.5 pt-1">
-                {gitCommits.slice(0, 10).map((c) => (
-                  <button
-                    key={c.hash}
-                    onClick={() => void openGitCommitDiff(c.hash)}
-                    className="flex w-full flex-col rounded px-2 py-1 text-left transition hover:bg-white/[0.04]"
-                    title="Clic para inspeccionar Diff del commit"
-                  >
-                    <div className="flex w-full items-center justify-between gap-2 text-[11px]">
-                      <span className="truncate font-medium text-[var(--text-secondary)]">
-                        {c.message}
-                      </span>
-                      <span className="shrink-0 font-mono text-[9.5px] text-indigo-400">
-                        {c.shortHash}
-                      </span>
+              <div className="space-y-1 pt-1">
+                {gitCommits.slice(0, 15).map((c) => {
+                  const isExpanded = expandedCommitHash === c.hash;
+                  const changedFiles = commitFilesByHash[c.hash] ?? [];
+                  const isLoading = loadingCommitHash === c.hash;
+
+                  return (
+                    <div
+                      key={c.hash}
+                      className="rounded border border-transparent transition"
+                      style={{
+                        borderColor: isExpanded ? 'var(--border-hairline)' : 'transparent',
+                        backgroundColor: isExpanded ? 'rgba(255,255,255,0.02)' : undefined,
+                      }}
+                    >
+                      <div className="group flex items-start justify-between gap-1 px-1.5 py-1 hover:bg-white/[0.04]">
+                        <button
+                          onClick={() => void toggleExpandCommit(c.hash)}
+                          className="flex min-w-0 flex-1 items-start gap-1.5 text-left"
+                          title="Clic para ver archivos modificados en este commit"
+                        >
+                          <span className="mt-0.5 shrink-0 text-[var(--text-muted)]">
+                            {isExpanded ? (
+                              <ChevronDown className="h-3 w-3" />
+                            ) : (
+                              <ChevronRight className="h-3 w-3" />
+                            )}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[11px] font-medium text-[var(--text-secondary)]">
+                              {c.message}
+                            </div>
+                            <div className="text-[9.5px] text-[var(--text-muted)]">
+                              {c.author} · {c.relativeDate}
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          onClick={() => void openGitCommitDiff(c.hash)}
+                          className="flex shrink-0 items-center gap-1 rounded px-1 py-0.5 font-mono text-[9.5px] text-indigo-400 hover:bg-indigo-500/15"
+                          title="Ver parche completo del commit"
+                        >
+                          <FileText className="h-2.5 w-2.5" />
+                          {c.shortHash}
+                        </button>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="space-y-0.5 border-t px-2 py-1.5" style={{ borderColor: 'var(--border-hairline)' }}>
+                          {isLoading ? (
+                            <div className="py-1 text-[10.5px] text-[var(--text-muted)]">
+                              Cargando archivos del commit...
+                            </div>
+                          ) : changedFiles.length === 0 ? (
+                            <div className="py-1 text-[10.5px] text-[var(--text-muted)]">
+                              Sin archivos detectados.
+                            </div>
+                          ) : (
+                            changedFiles.map((file) => {
+                              const statusColor =
+                                file.status === 'A'
+                                  ? 'text-emerald-400'
+                                  : file.status === 'D'
+                                    ? 'text-red-400'
+                                    : file.status === 'R'
+                                      ? 'text-sky-400'
+                                      : 'text-amber-400';
+                              const activeDiff = gitDiffPreview?.filePath.startsWith(file.path);
+                              return (
+                                <button
+                                  key={`${c.hash}-${file.path}`}
+                                  onClick={() => void openCommitFileDiff(c.hash, file.path)}
+                                  className={`flex w-full items-center justify-between gap-1.5 rounded px-1.5 py-1 text-left font-mono text-[10.5px] transition ${
+                                    activeDiff ? 'bg-indigo-500/15' : 'hover:bg-white/[0.05]'
+                                  }`}
+                                  title={`Comparar cambios de ${file.path} en ${c.shortHash}`}
+                                >
+                                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                    <FileIcon name={file.path.split('/').pop() ?? file.path} />
+                                    <span className="truncate text-[var(--text-secondary)]">
+                                      {file.path}
+                                    </span>
+                                  </span>
+                                  <span className={`shrink-0 font-bold ${statusColor}`}>
+                                    {file.status}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="text-[9.5px] text-[var(--text-muted)]">
-                      {c.author} · {c.relativeDate}
-                    </div>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

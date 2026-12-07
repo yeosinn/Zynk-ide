@@ -1,10 +1,11 @@
+use crate::cmd_util::silent_command;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -95,7 +96,7 @@ fn send_stdio_rpc(
         return Err("MCP server command is empty".to_string());
     }
 
-    let mut cmd = Command::new(&cfg.command);
+    let mut cmd = silent_command(&cfg.command);
     cmd.args(&cfg.args)
         .current_dir(root)
         .stdin(Stdio::piped())

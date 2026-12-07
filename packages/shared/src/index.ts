@@ -383,3 +383,10 @@ export interface ExtensionEditorAction {
   commandId: string;
   title: string;
 }
+
+export interface GitCommitFileChange {
+  status: string;
+  path: string;
+}
+
+export type LanguageCode = 'es' | 'en' | 'fr' | 'pt' | 'de';

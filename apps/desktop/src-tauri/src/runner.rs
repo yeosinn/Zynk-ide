@@ -1,3 +1,4 @@
+use crate::cmd_util::silent_command;
 use serde::Serialize;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -36,7 +37,7 @@ struct ProcessLogEvent {
 
 pub fn detect_js_runtime() -> Option<String> {
     for candidate in ["bun", "node"] {
-        if let Ok(output) = Command::new(candidate).arg("--version").output() {
+        if let Ok(output) = silent_command(candidate).arg("--version").output() {
             if output.status.success() {
                 return Some(candidate.to_string());
             }
@@ -111,7 +112,7 @@ fn wait_with_timeout(mut cmd: Command, timeout: Duration, label: &str) -> Result
 }
 
 fn execute_js_file(runtime: &str, entry_file: &Path, work_dir: &Path) -> Result<ExecutionResponse, String> {
-    let mut cmd = Command::new(runtime);
+    let mut cmd = silent_command(runtime);
     if runtime == "bun" {
         cmd.arg("run").arg(entry_file);
     } else {
@@ -199,14 +200,14 @@ pub fn run_terminal_command(root_path: String, command_line: String) -> Result<E
 
     #[cfg(target_os = "windows")]
     let mut cmd = {
-        let mut c = Command::new("cmd");
+        let mut c = silent_command("cmd");
         c.args(["/C", trimmed]);
         c
     };
 
     #[cfg(not(target_os = "windows"))]
     let mut cmd = {
-        let mut c = Command::new("sh");
+        let mut c = silent_command("sh");
         c.args(["-c", trimmed]);
         c
     };
@@ -235,7 +236,7 @@ pub fn start_long_process(
         }
     }
 
-    let mut cmd = Command::new(&runtime);
+    let mut cmd = silent_command(&runtime);
     if runtime == "bun" {
         cmd.arg("run").arg(&resolved);
     } else {

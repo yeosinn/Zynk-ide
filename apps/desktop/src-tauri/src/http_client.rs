@@ -1,6 +1,6 @@
+use crate::cmd_util::silent_command;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::process::Command;
 use std::time::Instant;
 
 #[derive(Debug, Serialize, Clone)]
@@ -32,7 +32,7 @@ pub fn http_send_request(
     }
 
     let started = Instant::now();
-    let mut cmd = Command::new("curl");
+    let mut cmd = silent_command("curl");
     cmd.args([
         "-sS",
         "-i",

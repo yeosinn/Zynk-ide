@@ -17,6 +17,7 @@ import {
   Unplug,
 } from 'lucide-react';
 import { makeSshUri, useZynkStore } from '../../core/store';
+import { useT } from '../../core/i18n';
 import { FileIcon } from '../../components/FileIcon';
 
 function SshTreeNode({
@@ -187,8 +188,10 @@ function SshTreeNode({
 
 export function SshExplorerSection({
   containerHeightPx,
+  fullHeight = false,
 }: {
   containerHeightPx?: number;
+  fullHeight?: boolean;
 }) {
   const {
     sshProfiles,
@@ -199,16 +202,20 @@ export function SshExplorerSection({
     sshTree,
     sshError,
     sshSplitPercent,
+    workspaceRoot,
     setSshSplitPercent,
     saveSshProfile,
     deleteSshProfile,
     connectSshProfile,
+    connectSshAsWorkspace,
     disconnectSsh,
     setSshFolder,
     refreshSshTree,
     createSshItem,
     openSshTerminalPty,
+    openLocalFolder,
   } = useZynkStore();
+  const t = useT();
 
   const [collapsed, setCollapsed] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -295,20 +302,26 @@ export function SshExplorerSection({
 
   return (
     <div
-      className="flex shrink-0 flex-col border-t"
-      style={{
-        height: collapsed ? 'auto' : `${sshSplitPercent}%`,
-        minHeight: collapsed ? undefined : '135px',
-        borderColor: 'var(--border-hairline)',
-        backgroundColor: 'var(--bg-surface)',
-      }}
+      className={fullHeight ? 'flex min-h-0 flex-1 flex-col' : 'flex shrink-0 flex-col border-t'}
+      style={
+        fullHeight
+          ? { backgroundColor: 'var(--bg-surface)' }
+          : {
+              height: collapsed ? 'auto' : `${sshSplitPercent}%`,
+              minHeight: collapsed ? undefined : '135px',
+              borderColor: 'var(--border-hairline)',
+              backgroundColor: 'var(--bg-surface)',
+            }
+      }
     >
       {/* Draggable Horizontal Divider */}
-      <div
-        onMouseDown={handleDividerDrag}
-        className="h-1 w-full shrink-0 cursor-row-resize bg-transparent transition hover:bg-indigo-500/50"
-        title="Arrastra para redimensionar Explorador Local / SSH Remoto"
-      />
+      {!fullHeight && (
+        <div
+          onMouseDown={handleDividerDrag}
+          className="h-1 w-full shrink-0 cursor-row-resize bg-transparent transition hover:bg-indigo-500/50"
+          title="Arrastra para redimensionar Explorador Local / SSH Remoto"
+        />
+      )}
 
       {/* Section Header */}
       <div
@@ -316,20 +329,30 @@ export function SshExplorerSection({
         style={{ borderColor: 'var(--border-hairline)' }}
       >
         <button
-          onClick={() => setCollapsed((v) => !v)}
+          onClick={() => !fullHeight && setCollapsed((v) => !v)}
           className="flex min-w-0 items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
         >
-          {collapsed ? (
-            <ChevronRight className="h-3 w-3 shrink-0" />
-          ) : (
-            <ChevronDown className="h-3 w-3 shrink-0" />
-          )}
+          {!fullHeight &&
+            (collapsed ? (
+              <ChevronRight className="h-3 w-3 shrink-0" />
+            ) : (
+              <ChevronDown className="h-3 w-3 shrink-0" />
+            ))}
           <Server className={`h-3 w-3 shrink-0 ${sshConnected ? 'text-emerald-400' : 'text-indigo-400'}`} />
-          <span className="truncate">SSH Remoto</span>
+          <span className="truncate">{t.sshRemote}</span>
           {sshConnected && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
         </button>
 
         <div className="flex items-center gap-0.5 text-[var(--text-muted)]">
+          {fullHeight && !workspaceRoot && (
+            <button
+              onClick={() => void openLocalFolder()}
+              className="mr-1 rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              title="Abrir una carpeta local además de SSH"
+            >
+              + Local
+            </button>
+          )}
           <button
             onClick={openNewForm}
             className="rounded p-1 hover:text-[var(--text-primary)]"
@@ -365,7 +388,7 @@ export function SshExplorerSection({
               <button
                 onClick={disconnectSsh}
                 className="rounded p-1 hover:text-red-400"
-                title="Desconectar SSH"
+                title={t.sshDisconnect}
               >
                 <Unplug className="h-3 w-3" />
               </button>
@@ -374,7 +397,7 @@ export function SshExplorerSection({
         </div>
       </div>
 
-      {!collapsed && (
+      {(!collapsed || fullHeight) && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {editorOpen ? (
             <div className="space-y-1.5 overflow-y-auto p-2.5 text-[11px]">
@@ -511,7 +534,16 @@ export function SshExplorerSection({
                       onClick={() => void connectSshProfile(activeProfile.id)}
                       className="rounded bg-indigo-600 px-2 py-1 text-[10.5px] font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
                     >
-                      {sshConnecting ? '...' : 'Conectar'}
+                      {sshConnecting ? t.sshConnecting : t.sshConnect}
+                    </button>
+                  )}
+                  {sshConnected && !fullHeight && activeProfile && (
+                    <button
+                      onClick={() => void connectSshAsWorkspace(activeProfile.id)}
+                      className="rounded border border-emerald-500/35 px-1.5 py-0.5 text-[9.5px] text-emerald-300 hover:bg-emerald-500/10"
+                      title={t.sshOpenAsWorkspace}
+                    >
+                      Workspace
                     </button>
                   )}
                 </div>

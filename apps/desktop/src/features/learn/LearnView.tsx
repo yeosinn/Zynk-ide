@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, BookOpen, Bug, Check, Code2, Flame, ShieldAlert } from 'lucide-react';
+import { useT } from '../../core/i18n';
 import { INITIAL_MISSIONS, INITIAL_TRACKS, useZynkStore } from '../../core/store';
 import { StudioView } from '../workspace/StudioView';
 
@@ -12,6 +13,7 @@ export function LearnView() {
     openMission,
     setView,
   } = useZynkStore();
+  const t = useT();
 
   const [selectedTrackId, setSelectedTrackId] = useState<string>('all');
 
@@ -36,7 +38,7 @@ export function LearnView() {
               <div className="flex items-center gap-2">
                 <BookOpen className="h-4 w-4 text-emerald-400" />
                 <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)]">
-                  Apartado Aprender
+                  {t.navLearn}
                 </h1>
               </div>
               <p className="text-xs text-[var(--text-secondary)]">

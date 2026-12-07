@@ -1,3 +1,4 @@
+mod cmd_util;
 mod db;
 mod extensions;
 mod github_git;
@@ -44,6 +45,7 @@ pub fn run() {
             app.manage(db::DbState(Mutex::new(conn)));
             app.manage(runner::ProcessState(Mutex::new(None)));
             app.manage(preview_server::PreviewServerState(Mutex::new(None)));
+            app.manage(ssh_remote::SshSessionState(Mutex::new(None)));
             app.manage(pty::PtyState(Mutex::new(std::collections::HashMap::new())));
             Ok(())
         })
@@ -59,6 +61,9 @@ pub fn run() {
                 }
                 if let Some(pty_state) = window.try_state::<pty::PtyState>() {
                     pty::kill_all_ptys(&pty_state);
+                }
+                if let Some(ssh_state) = window.try_state::<ssh_remote::SshSessionState>() {
+                    ssh_state.close_all();
                 }
             }
         })
@@ -105,6 +110,9 @@ pub fn run() {
             github_git::git_discard_file,
             github_git::git_commit_history,
             github_git::git_commit_diff,
+            github_git::git_commit_files,
+            github_git::git_commit_file_diff,
+            github_git::git_init_recommended,
             github_git::git_ahead_behind,
             github_git::git_fetch_repo,
             github_git::github_create_repo,
@@ -114,6 +122,7 @@ pub fn run() {
             github_git::github_list_user_repos,
             preview_server::preview_start_server,
             ssh_remote::ssh_test_connection,
+            ssh_remote::ssh_disconnect_session,
             ssh_remote::ssh_list_dir,
             ssh_remote::ssh_read_file,
             ssh_remote::ssh_write_file,

@@ -1,8 +1,9 @@
-import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
 import type { AiImageAttachment, WorkspaceTreeEntry } from '@zynkide/shared';
 import { Check, EyeOff, ImagePlus, Paperclip, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react';
 import { runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
 import { readWorkspaceFile } from '../../core/bridge';
+import { useT } from '../../core/i18n';
 import { useZynkStore } from '../../core/store';
 import { ZynkDiffViewer } from '../../components/ZynkMonacoEditor';
 
@@ -47,14 +48,17 @@ export function AiAgentPanel() {
     workspaceExtensions,
     activeSkillNames,
     lastAiRollback,
+    aiRepairRequest,
     setSettingsOpen,
     setAiPanelWidth,
     toggleEditorRightPanel,
     setPureCodeMode,
     applyAiPatchToWorkspace,
     rollbackLastAiPatch,
+    clearAiRepairRequest,
     pushToast,
   } = useZynkStore();
+  const t = useT();
 
   const [prompt, setPrompt] = useState('');
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
@@ -70,6 +74,13 @@ export function AiAgentPanel() {
     modified: string;
   } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!aiRepairRequest) return;
+    setPrompt(aiRepairRequest.prompt);
+    clearAiRepairRequest();
+    pushToast('info', `${t.doctorFixAi}: listo para enviar en el panel IA`);
+  }, [aiRepairRequest, clearAiRepairRequest, pushToast, t.doctorFixAi]);
 
   if (pureCodeMode || !editorRightOpen) return null;
 

@@ -1,10 +1,18 @@
+use crate::cmd_util::silent_command;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::State;
+
+static CMD_NONCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +41,27 @@ pub struct SshAskPassGuard {
 impl Drop for SshAskPassGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+    }
+}
+
+pub struct ActiveSshWorker {
+    pub conn_key: String,
+    pub child: Child,
+    pub stdin: ChildStdin,
+    pub rx: Receiver<String>,
+    pub _askpass: Option<SshAskPassGuard>,
+}
+
+pub struct SshSessionState(pub Mutex<Option<ActiveSshWorker>>);
+
+impl SshSessionState {
+    pub fn close_all(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            if let Some(mut worker) = guard.take() {
+                let _ = worker.child.kill();
+                let _ = worker.child.wait();
+            }
+        }
     }
 }
 
@@ -104,20 +133,31 @@ pub fn posix_quote(raw: &str) -> String {
     format!("'{}'", raw.replace('\'', r"'\''"))
 }
 
-fn build_ssh_command(
-    conn: &SshConnInput,
-    remote_script: &str,
-) -> Result<(Command, Option<SshAskPassGuard>), String> {
+fn conn_signature(conn: &SshConnInput) -> String {
+    format!(
+        "{}@{}:{}:{}:{}",
+        conn.username.trim(),
+        conn.host.trim(),
+        conn.port,
+        conn.auth_method,
+        conn.private_key_path.trim()
+    )
+}
+
+fn spawn_persistent_worker(conn: &SshConnInput) -> Result<ActiveSshWorker, String> {
     validate_conn(conn)?;
     let ssh_bin = find_ssh_binary();
-    let mut cmd = Command::new(ssh_bin);
+    let mut cmd = silent_command(ssh_bin);
 
     let port_str = conn.port.to_string();
     cmd.args([
+        "-T",
         "-o",
         "StrictHostKeyChecking=accept-new",
         "-o",
         "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=20",
         "-p",
         &port_str,
     ]);
@@ -141,33 +181,195 @@ fn build_ssh_command(
     }
 
     let target = format!("{}@{}", conn.username.trim(), conn.host.trim());
-    cmd.arg(target).arg(remote_script);
-
-    Ok((cmd, guard))
-}
-
-fn run_ssh_text(conn: &SshConnInput, remote_script: &str) -> Result<String, String> {
-    let (mut cmd, _guard) = build_ssh_command(conn, remote_script)?;
-    let out = cmd
+    cmd.arg(target)
+        .arg("/bin/sh")
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("No se pudo lanzar cliente SSH ({e}). Asegúrate de tener OpenSSH instalado."))?;
+        .stderr(Stdio::piped());
 
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "Conexión o comando SSH falló".to_string()
-        } else {
-            stderr
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("No se pudo lanzar cliente SSH ({e})"))?;
+
+    let mut stdin = child.stdin.take().ok_or("SSH stdin no disponible")?;
+    let stdout = child.stdout.take().ok_or("SSH stdout no disponible")?;
+    let stderr = child.stderr.take();
+
+    let (tx, rx) = mpsc::channel::<String>();
+    thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    let err_buf = std::sync::Arc::new(Mutex::new(String::new()));
+    if let Some(err_pipe) = stderr {
+        let err_clone = std::sync::Arc::clone(&err_buf);
+        thread::spawn(move || {
+            let reader = BufReader::new(err_pipe);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Ok(mut b) = err_clone.lock() {
+                    if b.len() < 4000 {
+                        b.push_str(&line);
+                        b.push('\n');
+                    }
+                }
+            }
         });
     }
 
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    // Verify shell handshake immediately with a sentinel token
+    let ready_token = format!("ZYNK_READY_{}", CMD_NONCE.fetch_add(1, Ordering::Relaxed));
+    writeln!(stdin, "printf '%s\\n' '{ready_token}'")
+        .and_then(|_| stdin.flush())
+        .map_err(|e| format!("Error iniciando sesión SSH: {e}"))?;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(14);
+    let mut connected = false;
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(line) => {
+                if line.trim() == ready_token {
+                    connected = true;
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Ok(Some(_)) = child.try_wait() {
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    if !connected {
+        let _ = child.kill();
+        let _ = child.wait();
+        let err_msg = err_buf
+            .lock()
+            .map(|g| g.trim().to_string())
+            .unwrap_or_default();
+        return Err(if err_msg.is_empty() {
+            "Tiempo agotado o autenticación SSH rechazada".to_string()
+        } else {
+            err_msg
+        });
+    }
+
+    Ok(ActiveSshWorker {
+        conn_key: conn_signature(conn),
+        child,
+        stdin,
+        rx,
+        _askpass: guard,
+    })
+}
+
+fn run_persistent_shell(
+    state: &State<'_, SshSessionState>,
+    conn: &SshConnInput,
+    remote_script: &str,
+) -> Result<String, String> {
+    let sig = conn_signature(conn);
+    let mut guard = state.0.lock().map_err(|_| "Lock SSH corrupto".to_string())?;
+
+    let needs_spawn = match guard.as_mut() {
+        Some(w) if w.conn_key == sig => !matches!(w.child.try_wait(), Ok(None)),
+        _ => true,
+    };
+
+    if needs_spawn {
+        if let Some(mut old) = guard.take() {
+            let _ = old.child.kill();
+            let _ = old.child.wait();
+        }
+        *guard = Some(spawn_persistent_worker(conn)?);
+    }
+
+    let worker = guard.as_mut().ok_or("Sesión SSH no inicializada")?;
+    let nonce = CMD_NONCE.fetch_add(1, Ordering::Relaxed);
+    let begin_marker = format!("__ZYNK_BEGIN_{nonce}__");
+    let end_prefix = format!("__ZYNK_END_{nonce}__:");
+
+    let framed = format!(
+        "printf '%s\\n' '{begin_marker}'\n{remote_script}\n__zynk_rc=$?\nprintf '\\n%s%d__\\n' '{end_prefix}' \"$__zynk_rc\"\n"
+    );
+
+    if writeln!(worker.stdin, "{framed}")
+        .and_then(|_| worker.stdin.flush())
+        .is_err()
+    {
+        // Reconnect once automatically if pipe dropped
+        let _ = worker.child.kill();
+        let _ = worker.child.wait();
+        *guard = Some(spawn_persistent_worker(conn)?);
+        let retry_worker = guard.as_mut().ok_or("Reconexión SSH fallida")?;
+        writeln!(retry_worker.stdin, "{framed}")
+            .and_then(|_| retry_worker.stdin.flush())
+            .map_err(|e| format!("Error enviando orden SSH: {e}"))?;
+    }
+
+    let worker = guard.as_mut().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let mut in_body = false;
+    let mut lines: Vec<String> = Vec::new();
+
+    while std::time::Instant::now() < deadline {
+        match worker.rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(line) => {
+                if !in_body {
+                    if line.trim() == begin_marker {
+                        in_body = true;
+                    }
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix(&end_prefix) {
+                    let code_str = rest.trim_end_matches('_').trim();
+                    let exit_code = code_str.parse::<i32>().unwrap_or(0);
+                    if exit_code != 0 {
+                        let out_text = lines.join("\n").trim().to_string();
+                        return Err(if out_text.is_empty() {
+                            format!("Comando SSH devolvió código {exit_code}")
+                        } else {
+                            out_text
+                        });
+                    }
+                    return Ok(lines.join("\n"));
+                }
+                lines.push(line);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Ok(Some(_)) = worker.child.try_wait() {
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    // Drop broken session cleanly
+    if let Some(mut dead) = guard.take() {
+        let _ = dead.child.kill();
+        let _ = dead.child.wait();
+    }
+    Err("La conexión SSH se cerró o tardó demasiado en responder".to_string())
 }
 
 #[tauri::command]
-pub fn ssh_test_connection(conn: SshConnInput, remote_folder: String) -> Result<String, String> {
+pub fn ssh_disconnect_session(state: State<'_, SshSessionState>) {
+    state.close_all();
+}
+
+#[tauri::command]
+pub fn ssh_test_connection(
+    state: State<'_, SshSessionState>,
+    conn: SshConnInput,
+    remote_folder: String,
+) -> Result<String, String> {
     let clean_dir = if remote_folder.trim().is_empty() {
         "~"
     } else {
@@ -176,14 +378,18 @@ pub fn ssh_test_connection(conn: SshConnInput, remote_folder: String) -> Result<
     let script = if clean_dir == "~" {
         "cd ~ && pwd".to_string()
     } else {
-        format!("cd {} && pwd", posix_quote(clean_dir))
+        format!("cd {} 2>&1 && pwd", posix_quote(clean_dir))
     };
-    let resolved = run_ssh_text(&conn, &script)?;
-    Ok(resolved.trim().to_string())
+    let resolved = run_persistent_shell(&state, &conn, &script)?;
+    Ok(resolved.lines().last().unwrap_or(clean_dir).trim().to_string())
 }
 
 #[tauri::command]
-pub fn ssh_list_dir(conn: SshConnInput, remote_dir: String) -> Result<Vec<SshTreeEntry>, String> {
+pub fn ssh_list_dir(
+    state: State<'_, SshSessionState>,
+    conn: SshConnInput,
+    remote_dir: String,
+) -> Result<Vec<SshTreeEntry>, String> {
     let dir_clean = if remote_dir.trim().is_empty() {
         ".".to_string()
     } else {
@@ -196,8 +402,8 @@ pub fn ssh_list_dir(conn: SshConnInput, remote_dir: String) -> Result<Vec<SshTre
     };
 
     let quoted = posix_quote(&base_dir);
-    let script = format!("cd {quoted} && ls -1Ap -- .");
-    let raw = run_ssh_text(&conn, &script)?;
+    let script = format!("cd {quoted} 2>&1 && ls -1Ap -- .");
+    let raw = run_persistent_shell(&state, &conn, &script)?;
 
     let mut dirs = Vec::new();
     let mut files = Vec::new();
@@ -238,10 +444,14 @@ pub fn ssh_list_dir(conn: SshConnInput, remote_dir: String) -> Result<Vec<SshTre
 }
 
 #[tauri::command]
-pub fn ssh_read_file(conn: SshConnInput, remote_file: String) -> Result<String, String> {
+pub fn ssh_read_file(
+    state: State<'_, SshSessionState>,
+    conn: SshConnInput,
+    remote_file: String,
+) -> Result<String, String> {
     let q = posix_quote(remote_file.trim());
-    let script = format!("base64 -w0 -- {q} 2>/dev/null || base64 -- {q}");
-    let raw_b64 = run_ssh_text(&conn, &script)?;
+    let script = format!("base64 -w0 -- {q} 2>/dev/null || base64 -- {q} 2>&1");
+    let raw_b64 = run_persistent_shell(&state, &conn, &script)?;
     let compact: String = raw_b64.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.is_empty() {
         return Ok(String::new());
@@ -256,73 +466,61 @@ pub fn ssh_read_file(conn: SshConnInput, remote_file: String) -> Result<String, 
 }
 
 #[tauri::command]
-pub fn ssh_write_file(conn: SshConnInput, remote_file: String, content: String) -> Result<(), String> {
+pub fn ssh_write_file(
+    state: State<'_, SshSessionState>,
+    conn: SshConnInput,
+    remote_file: String,
+    content: String,
+) -> Result<(), String> {
     let q = posix_quote(remote_file.trim());
     let encoded = BASE64.encode(content.as_bytes());
+    let mut chunks = String::from("{ ");
+    for part in encoded.as_bytes().chunks(24_000) {
+        let s = std::str::from_utf8(part).unwrap_or("");
+        chunks.push_str(&format!("printf '%s' '{s}'; "));
+    }
+    chunks.push('}');
     let script = format!(
-        "mkdir -p \"$(dirname {q})\" && (base64 -d > {q} 2>/dev/null || base64 -D > {q})"
+        "mkdir -p \"$(dirname {q})\" && ({chunks} | (base64 -d > {q} 2>/dev/null || base64 -D > {q}))"
     );
-    let (mut cmd, _guard) = build_ssh_command(&conn, &script)?;
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("No se pudo iniciar SSH para guardar: {e}"))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(encoded.as_bytes())
-            .map_err(|e| format!("Error enviando contenido al servidor: {e}"))?;
-    }
-
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("Error esperando respuesta SSH: {e}"))?;
-
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "No se pudo guardar el archivo remoto".to_string()
-        } else {
-            stderr
-        });
-    }
-
+    run_persistent_shell(&state, &conn, &script)?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn ssh_create_entry(
+    state: State<'_, SshSessionState>,
     conn: SshConnInput,
     remote_path: String,
     is_dir: bool,
 ) -> Result<(), String> {
     let q = posix_quote(remote_path.trim());
     let script = if is_dir {
-        format!("mkdir -p -- {q}")
+        format!("mkdir -p -- {q} 2>&1")
     } else {
-        format!("mkdir -p \"$(dirname {q})\" && touch -- {q}")
+        format!("mkdir -p \"$(dirname {q})\" && touch -- {q} 2>&1")
     };
-    run_ssh_text(&conn, &script)?;
+    run_persistent_shell(&state, &conn, &script)?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn ssh_rename_entry(
+    state: State<'_, SshSessionState>,
     conn: SshConnInput,
     old_path: String,
     new_path: String,
 ) -> Result<(), String> {
     let q_old = posix_quote(old_path.trim());
     let q_new = posix_quote(new_path.trim());
-    let script = format!("mv -- {q_old} {q_new}");
-    run_ssh_text(&conn, &script)?;
+    let script = format!("mv -- {q_old} {q_new} 2>&1");
+    run_persistent_shell(&state, &conn, &script)?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn ssh_delete_entry(
+    state: State<'_, SshSessionState>,
     conn: SshConnInput,
     target_path: String,
     is_dir: bool,
@@ -333,10 +531,10 @@ pub fn ssh_delete_entry(
     }
     let q = posix_quote(trimmed);
     let script = if is_dir {
-        format!("rm -rf -- {q}")
+        format!("rm -rf -- {q} 2>&1")
     } else {
-        format!("rm -f -- {q}")
+        format!("rm -f -- {q} 2>&1")
     };
-    run_ssh_text(&conn, &script)?;
+    run_persistent_shell(&state, &conn, &script)?;
     Ok(())
 }

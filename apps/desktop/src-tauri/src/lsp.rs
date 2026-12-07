@@ -1,8 +1,9 @@
+use crate::cmd_util::silent_command;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -25,7 +26,7 @@ pub struct LspSymbolInfo {
 }
 
 fn check_binary_exists(bin: &str) -> bool {
-    Command::new(bin)
+    silent_command(bin)
         .arg("--version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -119,7 +120,7 @@ pub fn lsp_document_symbols(
         return Err("Servidor LSP no permitido".to_string());
     }
 
-    let mut cmd = Command::new(&command);
+    let mut cmd = silent_command(&command);
     if command == "pyright-langserver" || command == "typescript-language-server" {
         cmd.arg("--stdio");
     }

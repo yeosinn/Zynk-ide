@@ -23,6 +23,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { mcpCallTool, mcpListTools } from '../../core/bridge';
+import { useT } from '../../core/i18n';
 import { useZynkStore } from '../../core/store';
 
 export function ExtensionsView() {
@@ -60,6 +61,7 @@ export function ExtensionsView() {
     probeLspServers,
     pushToast,
   } = useZynkStore();
+  const t = useT();
 
   const [tab, setTab] = useState<'marketplace' | 'installed' | 'studio'>('marketplace');
   const [marketQuery, setMarketQuery] = useState('');
@@ -172,7 +174,7 @@ export function ExtensionsView() {
           <div>
             <h1 className="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
               <Blocks className="h-4 w-4 text-indigo-400" />
-              Zynk Extensions, Marketplace & Estándares
+              {t.navExt} · Marketplace & MCP
             </h1>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
               Instala extensiones de ZynkIDE o crea las tuyas propias y compártelas. Compatible con Skills de Antigravity, MCP `stdio`, LSP y temas/snippets JSON.

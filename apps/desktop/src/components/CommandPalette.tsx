@@ -20,6 +20,8 @@ import {
   Terminal,
   Users,
 } from 'lucide-react';
+import type { LanguageCode } from '@zynkide/shared';
+import { LANGUAGE_LABELS, useT } from '../core/i18n';
 import { INITIAL_MISSIONS, useZynkStore } from '../core/store';
 
 interface PaletteAction {
@@ -44,6 +46,7 @@ export function CommandPalette() {
     openDemoWorkspace,
     saveCurrentWorkspaceFile,
     setView,
+    setLanguage,
     setIdeSidebarTab,
     setQuickOpenOpen,
     setGitCloneOpen,
@@ -55,7 +58,10 @@ export function CommandPalette() {
     toggleZenMode,
     setThemeById,
     setSettingsOpen,
+    triggerAiErrorRepair,
+    pushToast,
   } = useZynkStore();
+  const t = useT();
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -177,14 +183,25 @@ export function CommandPalette() {
         icon: Globe,
         run: () => void openLivePreviewForFile(),
       },
-      { id: 'nav-ide', label: 'Ir al IDE principal', icon: FolderCode, run: () => setView('editor') },
-      { id: 'nav-landing', label: 'Ver Landing Open Source', icon: Sparkles, run: () => setView('landing') },
-      { id: 'nav-ext', label: 'Ir a Extensiones & Marketplace', icon: Blocks, run: () => setView('extensions') },
-      { id: 'nav-learn', label: 'Ir al apartado Aprender', icon: BookOpen, run: () => setView('learn') },
-      { id: 'nav-social', label: 'Ir a Comunidad & Collab', icon: Users, run: () => setView('social') },
-      { id: 'open-settings', label: 'Abrir Ajustes (IA, GitHub, Auto-Updater)', hint: 'Ctrl+,', icon: Settings, run: () => setSettingsOpen(true) },
-      { id: 'toggle-console', label: 'Mostrar / ocultar Terminal PTY', hint: 'Ctrl+J', icon: Terminal, run: toggleConsole },
-      { id: 'toggle-zen', label: 'Alternar Modo Zen', hint: 'Ctrl+\\', icon: Maximize2, run: toggleZenMode },
+      { id: 'error-doctor', label: `${t.doctorTitle}: ${t.doctorFixAi}`, hint: 'Doctor', icon: Sparkles, run: () => triggerAiErrorRepair() },
+      ...(Object.entries(LANGUAGE_LABELS) as [LanguageCode, string][]).map(([code, label]) => ({
+        id: `lang-${code}`,
+        label: `${t.languageLabel}: ${label}`,
+        hint: code.toUpperCase(),
+        icon: Globe,
+        run: () => {
+          setLanguage(code);
+          pushToast('info', label);
+        },
+      })),
+      { id: 'nav-ide', label: t.navIde, icon: FolderCode, run: () => setView('editor') },
+      { id: 'nav-landing', label: 'Open Source showcase', icon: Sparkles, run: () => setView('landing') },
+      { id: 'nav-ext', label: t.navExt, icon: Blocks, run: () => setView('extensions') },
+      { id: 'nav-learn', label: t.navLearn, icon: BookOpen, run: () => setView('learn') },
+      { id: 'nav-social', label: t.navSocial, icon: Users, run: () => setView('social') },
+      { id: 'open-settings', label: t.settingsTitle, hint: 'Ctrl+,', icon: Settings, run: () => setSettingsOpen(true) },
+      { id: 'toggle-console', label: `${t.tabTerminal} (Ctrl+J)`, hint: 'Ctrl+J', icon: Terminal, run: toggleConsole },
+      { id: 'toggle-zen', label: 'Modo Zen', hint: 'Ctrl+\\', icon: Maximize2, run: toggleZenMode },
       ...themeItems,
       ...missionItems,
     ];
@@ -194,11 +211,13 @@ export function CommandPalette() {
     themes,
     extensionCommands,
     pureCodeMode,
+    t,
     openMission,
     openLocalFolder,
     openDemoWorkspace,
     saveCurrentWorkspaceFile,
     setView,
+    setLanguage,
     setIdeSidebarTab,
     setQuickOpenOpen,
     setGitCloneOpen,
@@ -210,6 +229,8 @@ export function CommandPalette() {
     toggleConsole,
     toggleZenMode,
     setThemeById,
+    triggerAiErrorRepair,
+    pushToast,
   ]);
 
   const filtered = useMemo(() => {
