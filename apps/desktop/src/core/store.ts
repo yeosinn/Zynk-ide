@@ -4,14 +4,20 @@ import type {
   AiTutorConfig,
   ConsoleEntry,
   CodeSnippetFile,
+  ExtensionEditorAction,
+  ExtensionLogEntry,
+  ExtensionStatusBadge,
   FriendRecord,
   FriendSolution,
+  GitAheadBehind,
   GitBranchList,
+  GitCommitEntry,
   GitIdentity,
   GithubRepoSummary,
   GithubUserProfile,
   GitSummary,
   GlobalSkillEntry,
+  IdeSettings,
   InstalledZynkExtension,
   LspServerProbe,
   MarketplaceExtensionRecord,
@@ -22,6 +28,7 @@ import type {
   ServerUser,
   SharedSnippetDetail,
   SharedSnippetSummary,
+  SshProfile,
   WorkspaceExtensionsScan,
   WorkspaceSearchMatch,
   WorkspaceTreeEntry,
@@ -45,10 +52,13 @@ import {
 } from '../components/ZynkMonacoEditor';
 import { activateZynkExtensions, type ExtensionRegisteredCommand } from './extensionHost';
 import { VIRTUAL_DEMO_ROOT } from './virtualWorkspace';
+import { importVsixPackage } from './vsixImporter';
 import {
   createProjectFromTemplate,
   createWorkspaceEntry,
+  dbDeleteSshProfile,
   dbListRecentWorkspaces,
+  dbListSshProfiles,
   dbLoadSnapshot,
   dbRecordRecentWorkspace,
   dbRemoveRecentWorkspace,
@@ -56,6 +66,7 @@ import {
   dbSaveMissionNote,
   dbSaveMissionProgress,
   dbSaveSetting,
+  dbSaveSshProfile,
   deleteWorkspaceEntry,
   extCreateScaffold,
   extInstallPackage,
@@ -63,10 +74,16 @@ import {
   extScanGlobalAntigravity,
   extUninstallPackage,
   getAppInfo,
+  gitAheadBehind,
   gitCheckoutBranch,
   gitCloneRepo,
+  gitCommitDiff,
+  gitCommitHistory,
+  gitDiscardFile,
+  gitFetchRepo,
   gitFileDiff,
   gitGetIdentity,
+  githubCreateRepo,
   githubListUserRepos,
   githubVerifyPat,
   gitInitAndCommit,
@@ -83,7 +100,9 @@ import {
   loadWorkspaceTsContext,
   lspDetectServers,
   mcpListServers,
+  moveWorkspaceEntry,
   pickWorkspaceFolder,
+  previewStartServer,
   readWorkspaceFile,
   renameWorkspaceEntry,
   runJsSandbox,
@@ -93,6 +112,13 @@ import {
   saveAiCheckpoint,
   scanWorkspaceExtensions,
   searchWorkspaceFiles,
+  sshCreateEntry,
+  sshDeleteEntry,
+  sshListDir,
+  sshReadFile,
+  sshRenameEntry,
+  sshTestConnection,
+  sshWriteFile,
   startLongProcess,
   stopLongProcess,
   tmSaveSnapshot,
@@ -142,6 +168,43 @@ const DEFAULT_AI_CONFIG: AiTutorConfig = {
   apiKey: '',
 };
 
+export const DEFAULT_IDE_SETTINGS: IdeSettings = {
+  autoSave: 'afterDelay',
+  autoSaveDelayMs: 800,
+  fontSize: 13.5,
+  fontFamily: '"JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, monospace',
+  tabSize: 2,
+  wordWrap: 'off',
+  minimap: false,
+  lineNumbers: 'on',
+  formatOnSave: false,
+  smoothScrolling: true,
+  cursorBlinking: 'smooth',
+  bracketPairColorization: true,
+  terminalFontSize: 12.5,
+  terminalCursorStyle: 'block',
+  terminalShell: 'auto',
+  defaultFileOpenTarget: 'active',
+  trimTrailingWhitespace: true,
+  insertFinalNewline: false,
+  confirmDelete: true,
+};
+
+export function makeSshUri(profileId: string, remotePath: string): string {
+  return `ssh://${profileId}::${remotePath}`;
+}
+
+export function parseSshUri(uri: string): { profileId: string; remotePath: string } | null {
+  if (!uri.startsWith('ssh://')) return null;
+  const body = uri.slice('ssh://'.length);
+  const sep = body.indexOf('::');
+  if (sep <= 0) return null;
+  return {
+    profileId: body.slice(0, sep),
+    remotePath: body.slice(sep + 2),
+  };
+}
+
 let presenceHandle: ReturnType<typeof connectPresenceSocket> | null = null;
 
 function buildInitialFiles(drafts: Record<string, string> = {}): Record<string, Record<string, string>> {
@@ -165,7 +228,13 @@ interface ZynkStore {
   // Editor & IDE customization telemetry
   iconStyle: 'colored' | 'mono';
   pureCodeMode: boolean;
+  ideSettings: IdeSettings;
   aiPanelWidth: number;
+  sidebarWidth: number;
+  sshSplitPercent: number;
+  editorSplitPercent: number;
+  livePreviewWidth: number;
+  terminalHeight: number;
   cursorPosition: { line: number; column: number };
   diagnostics: { errors: number; warnings: number };
 
@@ -189,7 +258,10 @@ interface ZynkStore {
   workspaceTree: WorkspaceTreeEntry[];
   workspaceOpenFiles: string[];
   workspaceActiveFile: string | null;
+  workspacePreviewFile: string | null;
   workspaceSplitFile: string | null;
+  workspaceSplitOpenFiles: string[];
+  focusedEditorGroup: 'left' | 'right';
   workspaceFileContents: Record<string, string>;
   workspaceSavedContents: Record<string, string>;
   workspaceScripts: { name: string; command: string; source: 'npm' | 'cargo' }[];
@@ -199,6 +271,8 @@ interface ZynkStore {
   searchResults: WorkspaceSearchMatch[];
   gitSummary: GitSummary | null;
   gitBranches: GitBranchList | null;
+  gitAheadBehind: GitAheadBehind | null;
+  gitCommits: GitCommitEntry[];
   gitDiffPreview: { filePath: string; targetAbsPath?: string; original: string; current: string } | null;
   gitIdentity: GitIdentity;
   githubPat: string | null;
@@ -212,8 +286,21 @@ interface ZynkStore {
   timeMachineOpen: boolean;
   livePreviewOpen: boolean;
   livePreviewUrl: string;
+  livePreviewEntryFile: string | null;
+  livePreviewServerUrl: string | null;
   workspaceCollabRoomId: string | null;
   extensionOutputModal: { title: string; content: string } | null;
+
+  // Remote SSH Explorer
+  sshProfiles: SshProfile[];
+  activeSshProfileId: string | null;
+  sshConnected: boolean;
+  sshConnecting: boolean;
+  sshCurrentFolder: string;
+  sshTree: WorkspaceTreeEntry[];
+  sshChildCache: Record<string, WorkspaceTreeEntry[]>;
+  sshError: string | null;
+  sshTerminalTrigger: number;
 
   // Auto-Updater
   updateAvailable: { version: string; body?: string } | null;
@@ -227,6 +314,9 @@ interface ZynkStore {
   installedExtensions: InstalledZynkExtension[];
   disabledExtensionIds: string[];
   extensionCommands: ExtensionRegisteredCommand[];
+  extensionStatusBadges: ExtensionStatusBadge[];
+  extensionEditorActions: ExtensionEditorAction[];
+  extensionLogs: ExtensionLogEntry[];
   marketplaceExtensions: MarketplaceExtensionRecord[];
   lspServers: LspServerProbe[];
   mcpServers: McpServerSummary[];
@@ -271,9 +361,22 @@ interface ZynkStore {
   connectGithubPat: (token: string) => Promise<void>;
   disconnectGithubPat: () => Promise<void>;
   renameWorkspaceItem: (oldPath: string, newRelPath: string) => Promise<void>;
+  moveWorkspaceItem: (fromPath: string, targetDirPath: string) => Promise<void>;
   setIconStyle: (style: 'colored' | 'mono') => void;
   setPureCodeMode: (enabled: boolean) => void;
+  updateIdeSettings: (patch: Partial<IdeSettings>) => void;
   setAiPanelWidth: (width: number) => void;
+  setSidebarWidth: (width: number) => void;
+  setSshSplitPercent: (pct: number) => void;
+  setEditorSplitPercent: (pct: number) => void;
+  setLivePreviewWidth: (width: number) => void;
+  setTerminalHeight: (height: number) => void;
+  setFocusedEditorGroup: (group: 'left' | 'right') => void;
+  swapEditorGroups: () => void;
+  pinWorkspaceTab: (filePath: string) => void;
+  reorderWorkspaceTab: (fromIdx: number, toIdx: number) => void;
+  moveTabToGroup: (filePath: string, group: 'left' | 'right') => Promise<void>;
+  closeSplitTab: (filePath: string) => void;
   cycleTheme: () => void;
   importVsCodeTheme: (rawJson: string) => void;
   getActiveTheme: () => ZynkThemeDefinition;
@@ -310,25 +413,35 @@ interface ZynkStore {
   removeRecentWorkspace: (path: string) => Promise<void>;
   createTemplateProject: (name: string, templateId: string) => Promise<void>;
   refreshWorkspaceTree: () => Promise<void>;
-  openWorkspaceFile: (filePath: string) => Promise<void>;
+  openWorkspaceFile: (
+    filePath: string,
+    opts?: { target?: 'active' | 'left' | 'right'; pin?: boolean }
+  ) => Promise<void>;
   createWorkspaceItem: (name: string, isDir: boolean) => Promise<void>;
   deleteWorkspaceItem: (targetPath: string) => Promise<void>;
   closeWorkspaceTab: (filePath: string) => void;
   setWorkspaceActiveFile: (filePath: string) => void;
   setWorkspaceSplitFile: (filePath: string | null) => void;
   openInSplit: (filePath: string) => Promise<void>;
+  openLivePreviewForFile: (filePath?: string | null) => Promise<void>;
   restoreTimeMachineVersion: (snapshotContent: string) => Promise<void>;
   clearPendingRevealLocation: () => void;
   runWorkspaceSearch: (query: string, caseSensitive?: boolean) => Promise<void>;
   openSearchMatch: (match: WorkspaceSearchMatch) => Promise<void>;
   openGitDiff: (relPath: string) => Promise<void>;
+  openGitCommitDiff: (hash: string) => Promise<void>;
   closeGitDiff: () => void;
   cloneGithubRepo: (urlOrSlug: string, branch?: string, shallow?: boolean) => Promise<void>;
   pullWorkspaceGit: () => Promise<void>;
   pushWorkspaceGit: () => Promise<void>;
+  fetchWorkspaceGit: () => Promise<void>;
   checkoutGitBranch: (branchName: string, createNew: boolean) => Promise<void>;
   stageWorkspaceFile: (relPath: string, stage: boolean) => Promise<void>;
-  updateWorkspaceFileContent: (content: string) => void;
+  discardWorkspaceFile: (relPath: string) => Promise<void>;
+  createAndPublishGithubRepo: (name: string, description: string, isPrivate: boolean) => Promise<void>;
+  updateWorkspaceFileContent: (content: string, targetPath?: string) => void;
+  saveFileByPath: (filePath: string, silent?: boolean) => Promise<void>;
+  saveAllDirtyFiles: (silent?: boolean) => Promise<void>;
   saveCurrentWorkspaceFile: () => Promise<void>;
   runCurrentWorkspaceFile: () => Promise<void>;
   execTerminalCommand: (cmd: string) => Promise<void>;
@@ -354,7 +467,21 @@ interface ZynkStore {
   }) => Promise<void>;
   publishInstalledExt: (ext: InstalledZynkExtension) => Promise<void>;
   removeMarketplaceExt: (slug: string) => Promise<void>;
+  installVsixFile: (file: File) => Promise<void>;
   probeLspServers: () => Promise<void>;
+
+  // Remote SSH Explorer
+  saveSshProfile: (profile: SshProfile) => Promise<void>;
+  deleteSshProfile: (id: string) => Promise<void>;
+  connectSshProfile: (profileId: string, overrideFolder?: string) => Promise<void>;
+  disconnectSsh: () => void;
+  setSshFolder: (folderPath: string) => Promise<void>;
+  refreshSshTree: () => Promise<void>;
+  expandSshDir: (dirPath: string) => Promise<void>;
+  createSshItem: (fullPath: string, isDir: boolean) => Promise<void>;
+  renameSshItem: (oldPath: string, newPath: string) => Promise<void>;
+  deleteSshItem: (targetPath: string, isDir: boolean) => Promise<void>;
+  openSshTerminalPty: () => void;
 
   // Social & Collab
   loginSocial: (login: string, password: string) => Promise<void>;
@@ -407,7 +534,13 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
   iconStyle: 'colored',
   pureCodeMode: false,
+  ideSettings: DEFAULT_IDE_SETTINGS,
   aiPanelWidth: 320,
+  sidebarWidth: 260,
+  sshSplitPercent: 36,
+  editorSplitPercent: 50,
+  livePreviewWidth: 420,
+  terminalHeight: 208,
   cursorPosition: { line: 1, column: 1 },
   diagnostics: { errors: 0, warnings: 0 },
 
@@ -427,7 +560,10 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   workspaceTree: [],
   workspaceOpenFiles: [],
   workspaceActiveFile: null,
+  workspacePreviewFile: null,
   workspaceSplitFile: null,
+  workspaceSplitOpenFiles: [],
+  focusedEditorGroup: 'left',
   workspaceFileContents: {},
   workspaceSavedContents: {},
   workspaceScripts: [],
@@ -437,6 +573,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   searchResults: [],
   gitSummary: null,
   gitBranches: null,
+  gitAheadBehind: null,
+  gitCommits: [],
   gitDiffPreview: null,
   gitIdentity: { name: '', email: '' },
   githubPat: null,
@@ -450,8 +588,19 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   timeMachineOpen: false,
   livePreviewOpen: false,
   livePreviewUrl: 'http://localhost:4100',
+  livePreviewEntryFile: null,
+  livePreviewServerUrl: null,
   workspaceCollabRoomId: null,
   extensionOutputModal: null,
+  sshProfiles: [],
+  activeSshProfileId: null,
+  sshConnected: false,
+  sshConnecting: false,
+  sshCurrentFolder: '~',
+  sshTree: [],
+  sshChildCache: {},
+  sshError: null,
+  sshTerminalTrigger: 0,
   updateAvailable: null,
   updateDownloading: false,
   updateCheckedOnce: false,
@@ -462,6 +611,9 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   installedExtensions: [],
   disabledExtensionIds: [],
   extensionCommands: [],
+  extensionStatusBadges: [],
+  extensionEditorActions: [],
+  extensionLogs: [],
   marketplaceExtensions: [],
   lspServers: [],
   mcpServers: [],
@@ -500,13 +652,14 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   toasts: [],
 
   initRuntime: async () => {
-    const [info, snap, recent, globalSkills, lsp, gitIdentity] = await Promise.all([
+    const [info, snap, recent, globalSkills, lsp, gitIdentity, sshList] = await Promise.all([
       getAppInfo(),
       dbLoadSnapshot(),
       dbListRecentWorkspaces().catch(() => []),
       extScanGlobalAntigravity().catch(() => []),
       lspDetectServers().catch(() => []),
       gitGetIdentity().catch(() => ({ name: '', email: '' })),
+      dbListSshProfiles().catch(() => []),
     ]);
 
     if (snap) {
@@ -552,9 +705,19 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       }
       const ghPat = snap.settings.github_pat || null;
 
+      let parsedIdeSettings = DEFAULT_IDE_SETTINGS;
+      if (snap.settings.ide_settings) {
+        try {
+          parsedIdeSettings = { ...DEFAULT_IDE_SETTINGS, ...JSON.parse(snap.settings.ide_settings) };
+        } catch {
+          // ignore
+        }
+      }
+
       set({
         appInfo: info,
         recentWorkspaces: recent,
+        sshProfiles: sshList,
         globalAntigravitySkills: globalSkills,
         lspServers: lsp,
         gitIdentity,
@@ -563,6 +726,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         themeId: foundTheme.id,
         iconStyle: snap.settings.icon_style === 'mono' ? 'mono' : 'colored',
         pureCodeMode: snap.settings.pure_code_mode === 'true',
+        ideSettings: parsedIdeSettings,
         editorRightOpen: snap.settings.ai_panel_open !== 'false',
         disabledExtensionIds: disabledExts,
         xp: snap.xp,
@@ -621,10 +785,20 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         }
       }
       const webGhPat = loadWebSetting('github_pat');
+      let webIdeSettings = DEFAULT_IDE_SETTINGS;
+      const savedIde = loadWebSetting('ide_settings');
+      if (savedIde) {
+        try {
+          webIdeSettings = { ...DEFAULT_IDE_SETTINGS, ...JSON.parse(savedIde) };
+        } catch {
+          // ignore
+        }
+      }
 
       set({
         appInfo: info,
         recentWorkspaces: recent,
+        sshProfiles: sshList,
         globalAntigravitySkills: globalSkills,
         lspServers: lsp,
         gitIdentity,
@@ -633,6 +807,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         themeId: webTheme.id,
         iconStyle: loadWebSetting('icon_style') === 'mono' ? 'mono' : 'colored',
         pureCodeMode: loadWebSetting('pure_code_mode') === 'true',
+        ideSettings: webIdeSettings,
         editorRightOpen: loadWebSetting('ai_panel_open') !== 'false',
         disabledExtensionIds: webDisabled,
         serverUrl: DEFAULT_SERVER_URL,
@@ -774,9 +949,109 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     get().pushToast('info', enabled ? 'Modo Puro Código (sin IA) activado' : 'Asistente IA reactivado');
   },
 
-  setAiPanelWidth: (width) => {
-    set({ aiPanelWidth: Math.min(560, Math.max(250, width)) });
+  updateIdeSettings: (patch) => {
+    const next = { ...get().ideSettings, ...patch };
+    set({ ideSettings: next });
+    void dbSaveSetting('ide_settings', JSON.stringify(next));
   },
+
+  setAiPanelWidth: (width) => {
+    set({ aiPanelWidth: Math.min(580, Math.max(250, width)) });
+  },
+
+  setSidebarWidth: (width) => {
+    set({ sidebarWidth: Math.min(480, Math.max(180, width)) });
+  },
+
+  setSshSplitPercent: (pct) => {
+    set({ sshSplitPercent: Math.min(75, Math.max(18, pct)) });
+  },
+
+  setEditorSplitPercent: (pct) => {
+    set({ editorSplitPercent: Math.min(80, Math.max(20, pct)) });
+  },
+
+  setLivePreviewWidth: (width) => {
+    set({ livePreviewWidth: Math.min(760, Math.max(280, width)) });
+  },
+
+  setTerminalHeight: (height) => {
+    set({ terminalHeight: Math.min(540, Math.max(120, height)) });
+  },
+
+  setFocusedEditorGroup: (group) => set({ focusedEditorGroup: group }),
+
+  swapEditorGroups: () =>
+    set((s) => {
+      if (!s.workspaceActiveFile && !s.workspaceSplitFile) return s;
+      return {
+        workspaceActiveFile: s.workspaceSplitFile,
+        workspaceSplitFile: s.workspaceActiveFile,
+        focusedEditorGroup: s.focusedEditorGroup === 'left' ? 'right' : 'left',
+      };
+    }),
+
+  pinWorkspaceTab: (filePath) =>
+    set((s) => (s.workspacePreviewFile === filePath ? { workspacePreviewFile: null } : s)),
+
+  reorderWorkspaceTab: (fromIdx, toIdx) =>
+    set((s) => {
+      if (
+        fromIdx === toIdx ||
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= s.workspaceOpenFiles.length ||
+        toIdx >= s.workspaceOpenFiles.length
+      ) {
+        return s;
+      }
+      const next = [...s.workspaceOpenFiles];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return { workspaceOpenFiles: next };
+    }),
+
+  moveTabToGroup: async (filePath, group) => {
+    if (group === 'right') {
+      set((s) => ({
+        workspaceOpenFiles: s.workspaceOpenFiles.filter((f) => f !== filePath),
+        workspaceActiveFile:
+          s.workspaceActiveFile === filePath
+            ? (s.workspaceOpenFiles.filter((f) => f !== filePath)[0] ?? s.workspaceSplitFile)
+            : s.workspaceActiveFile,
+        workspaceSplitOpenFiles: s.workspaceSplitOpenFiles.includes(filePath)
+          ? s.workspaceSplitOpenFiles
+          : [...s.workspaceSplitOpenFiles, filePath],
+        workspaceSplitFile: filePath,
+        focusedEditorGroup: 'right',
+      }));
+    } else {
+      set((s) => ({
+        workspaceSplitOpenFiles: s.workspaceSplitOpenFiles.filter((f) => f !== filePath),
+        workspaceSplitFile:
+          s.workspaceSplitFile === filePath
+            ? (s.workspaceSplitOpenFiles.filter((f) => f !== filePath)[0] ?? null)
+            : s.workspaceSplitFile,
+        workspaceOpenFiles: s.workspaceOpenFiles.includes(filePath)
+          ? s.workspaceOpenFiles
+          : [...s.workspaceOpenFiles, filePath],
+        workspaceActiveFile: filePath,
+        focusedEditorGroup: 'left',
+      }));
+    }
+  },
+
+  closeSplitTab: (filePath) =>
+    set((s) => {
+      const next = s.workspaceSplitOpenFiles.filter((f) => f !== filePath);
+      const nextActive =
+        s.workspaceSplitFile === filePath ? (next[next.length - 1] ?? null) : s.workspaceSplitFile;
+      return {
+        workspaceSplitOpenFiles: next,
+        workspaceSplitFile: nextActive,
+        ...(nextActive === null ? { focusedEditorGroup: 'left' } : {}),
+      };
+    }),
 
   cycleTheme: () => {
     const { themes, themeId, setThemeById, pushToast } = get();
@@ -1184,11 +1459,13 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     const root = get().workspaceRoot;
     if (!root) return;
     try {
-      const [tree, gitSummary, gitBranches, extScan, mcpServers, tsContext, snippets] =
+      const [tree, gitSummary, gitBranches, aheadBehind, commits, extScan, mcpServers, tsContext, snippets] =
         await Promise.all([
           listWorkspaceTree(root),
           gitWorkspaceStatus(root),
           gitListBranches(root).catch(() => null),
+          gitAheadBehind(root).catch(() => null),
+          gitCommitHistory(root, 15).catch(() => []),
           scanWorkspaceExtensions(root),
           mcpListServers(root).catch(() => []),
           loadWorkspaceTsContext(root).catch(() => []),
@@ -1221,6 +1498,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         workspaceScripts: scripts,
         gitSummary,
         gitBranches,
+        gitAheadBehind: aheadBehind,
+        gitCommits: commits,
         workspaceExtensions: extScan,
         mcpServers,
       });
@@ -1230,25 +1509,128 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
   },
 
-  openWorkspaceFile: async (filePath) => {
-    const root = get().workspaceRoot;
-    if (!root) return;
+  openWorkspaceFile: async (filePath, opts) => {
     const state = get();
-    if (!state.workspaceOpenFiles.includes(filePath)) {
+    const ssh = parseSshUri(filePath);
+    const root = state.workspaceRoot;
+    if (!ssh && !root) return;
+
+    const targetPref = opts?.target ?? 'active';
+    const shouldRight =
+      targetPref === 'right' ||
+      (targetPref === 'active' &&
+        (state.focusedEditorGroup === 'right' ||
+          (state.ideSettings.defaultFileOpenTarget === 'splitRight' &&
+            Boolean(state.workspaceActiveFile) &&
+            state.workspaceActiveFile !== filePath)));
+
+    let content = state.workspaceFileContents[filePath];
+    if (content === undefined) {
       try {
-        const content = await readWorkspaceFile(root, filePath);
-        set((s) => ({
-          gitDiffPreview: null,
-          workspaceOpenFiles: [...s.workspaceOpenFiles, filePath],
-          workspaceActiveFile: filePath,
-          workspaceFileContents: { ...s.workspaceFileContents, [filePath]: content },
-          workspaceSavedContents: { ...s.workspaceSavedContents, [filePath]: content },
-        }));
+        if (ssh) {
+          const profile = state.sshProfiles.find((p) => p.id === ssh.profileId);
+          if (!profile) throw new Error('Perfil SSH no encontrado');
+          content = await sshReadFile(profile, ssh.remotePath);
+        } else {
+          content = await readWorkspaceFile(root!, filePath);
+        }
       } catch (err) {
         get().pushToast('error', String(err));
+        return;
       }
-    } else {
-      set({ workspaceActiveFile: filePath, gitDiffPreview: null });
+    }
+
+    const pin = opts?.pin ?? false;
+    set((s) => {
+      const nextContents =
+        filePath in s.workspaceFileContents
+          ? s.workspaceFileContents
+          : { ...s.workspaceFileContents, [filePath]: content! };
+      const nextSaved =
+        filePath in s.workspaceSavedContents
+          ? s.workspaceSavedContents
+          : { ...s.workspaceSavedContents, [filePath]: content! };
+
+      if (shouldRight) {
+        const rightTabs = s.workspaceSplitOpenFiles.includes(filePath)
+          ? s.workspaceSplitOpenFiles
+          : [...s.workspaceSplitOpenFiles, filePath];
+        return {
+          gitDiffPreview: null,
+          workspaceFileContents: nextContents,
+          workspaceSavedContents: nextSaved,
+          workspaceSplitOpenFiles: rightTabs,
+          workspaceSplitFile: filePath,
+          focusedEditorGroup: 'right',
+        };
+      }
+
+      let leftTabs = [...s.workspaceOpenFiles];
+      let nextPreview = s.workspacePreviewFile;
+
+      if (leftTabs.includes(filePath)) {
+        if (pin && s.workspacePreviewFile === filePath) {
+          nextPreview = null;
+        }
+      } else if (
+        !pin &&
+        s.workspacePreviewFile &&
+        leftTabs.includes(s.workspacePreviewFile) &&
+        nextContents[s.workspacePreviewFile] === nextSaved[s.workspacePreviewFile]
+      ) {
+        leftTabs = leftTabs.map((t) => (t === s.workspacePreviewFile ? filePath : t));
+        nextPreview = filePath;
+      } else {
+        leftTabs.push(filePath);
+        if (!pin) nextPreview = filePath;
+      }
+
+      return {
+        gitDiffPreview: null,
+        workspaceFileContents: nextContents,
+        workspaceSavedContents: nextSaved,
+        workspaceOpenFiles: leftTabs,
+        workspaceActiveFile: filePath,
+        workspacePreviewFile: nextPreview,
+        focusedEditorGroup: 'left',
+      };
+    });
+  },
+
+  moveWorkspaceItem: async (fromPath, targetDirPath) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      const nextPath = await moveWorkspaceEntry(root, fromPath, targetDirPath);
+      set((s) => {
+        const remap = (p: string) =>
+          p === fromPath
+            ? nextPath
+            : p.startsWith(`${fromPath}/`) || p.startsWith(`${fromPath}\\`)
+              ? `${nextPath}${p.slice(fromPath.length)}`
+              : p;
+        const nextContents: Record<string, string> = {};
+        for (const [k, v] of Object.entries(s.workspaceFileContents)) {
+          nextContents[remap(k)] = v;
+        }
+        const nextSaved: Record<string, string> = {};
+        for (const [k, v] of Object.entries(s.workspaceSavedContents)) {
+          nextSaved[remap(k)] = v;
+        }
+        return {
+          workspaceOpenFiles: s.workspaceOpenFiles.map(remap),
+          workspaceSplitOpenFiles: s.workspaceSplitOpenFiles.map(remap),
+          workspaceActiveFile: s.workspaceActiveFile ? remap(s.workspaceActiveFile) : null,
+          workspaceSplitFile: s.workspaceSplitFile ? remap(s.workspaceSplitFile) : null,
+          workspacePreviewFile: s.workspacePreviewFile ? remap(s.workspacePreviewFile) : null,
+          workspaceFileContents: nextContents,
+          workspaceSavedContents: nextSaved,
+        };
+      });
+      await get().refreshWorkspaceTree();
+      get().pushToast('success', 'Elemento movido');
+    } catch (err) {
+      get().pushToast('error', String(err));
     }
   },
 
@@ -1310,23 +1692,21 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   setWorkspaceSplitFile: (filePath) => set({ workspaceSplitFile: filePath }),
 
   openInSplit: async (filePath) => {
+    await get().openWorkspaceFile(filePath, { target: 'right', pin: true });
+  },
+
+  openLivePreviewForFile: async (filePath) => {
+    const target = filePath ?? get().workspaceActiveFile;
     const root = get().workspaceRoot;
-    if (!root) return;
-    if (!(filePath in get().workspaceFileContents)) {
-      try {
-        const content = await readWorkspaceFile(root, filePath);
-        set((s) => ({
-          workspaceFileContents: { ...s.workspaceFileContents, [filePath]: content },
-          workspaceSavedContents: { ...s.workspaceSavedContents, [filePath]: content },
-          workspaceSplitFile: filePath,
-        }));
-      } catch (err) {
-        get().pushToast('error', String(err));
-        return;
-      }
-    } else {
-      set({ workspaceSplitFile: filePath });
+    let serverUrl: string | null = null;
+    if (root && !root.startsWith('virtual://') && isTauriEnvironment()) {
+      serverUrl = await previewStartServer(root).catch(() => null);
     }
+    set((s) => ({
+      livePreviewOpen: true,
+      livePreviewEntryFile: target ?? s.livePreviewEntryFile,
+      livePreviewServerUrl: serverUrl,
+    }));
   },
 
   restoreTimeMachineVersion: async (snapshotContent) => {
@@ -1397,49 +1777,129 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
   },
 
-  closeGitDiff: () => set({ gitDiffPreview: null }),
-
-  updateWorkspaceFileContent: (content) =>
-    set((s) => {
-      if (!s.workspaceActiveFile) return s;
-      return {
-        workspaceFileContents: {
-          ...s.workspaceFileContents,
-          [s.workspaceActiveFile]: content,
-        },
-      };
-    }),
-
-  saveCurrentWorkspaceFile: async () => {
-    const s = get();
-    if (!s.workspaceRoot || !s.workspaceActiveFile) return;
-    const content = s.workspaceFileContents[s.workspaceActiveFile];
-    if (content === undefined) return;
+  openGitCommitDiff: async (hash) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
     try {
-      await writeWorkspaceFile(s.workspaceRoot, s.workspaceActiveFile, content);
-      void tmSaveSnapshot(s.workspaceRoot, s.workspaceActiveFile, content, 'guardado (Ctrl+S)');
-      set((state) => ({
-        workspaceSavedContents: {
-          ...state.workspaceSavedContents,
-          [s.workspaceActiveFile!]: content,
+      const diff = await gitCommitDiff(root, hash);
+      set({
+        extensionOutputModal: {
+          title: `Commit ${hash.slice(0, 7)}`,
+          content: diff || '(Sin cambios en este commit)',
         },
-      }));
-      void get().refreshWorkspaceTree();
-      get().pushToast('success', 'Archivo guardado');
+      });
     } catch (err) {
       get().pushToast('error', String(err));
     }
   },
 
+  closeGitDiff: () => set({ gitDiffPreview: null }),
+
+  updateWorkspaceFileContent: (content, targetPath) =>
+    set((s) => {
+      const path =
+        targetPath ??
+        (s.focusedEditorGroup === 'right' && s.workspaceSplitFile
+          ? s.workspaceSplitFile
+          : s.workspaceActiveFile);
+      if (!path) return s;
+      return {
+        workspacePreviewFile: s.workspacePreviewFile === path ? null : s.workspacePreviewFile,
+        workspaceFileContents: {
+          ...s.workspaceFileContents,
+          [path]: content,
+        },
+      };
+    }),
+
+  saveFileByPath: async (filePath, silent = false) => {
+    const s = get();
+    let content = s.workspaceFileContents[filePath];
+    if (content === undefined) return;
+    if (content === s.workspaceSavedContents[filePath]) return;
+
+    if (s.ideSettings.trimTrailingWhitespace) {
+      content = content.replace(/[ \t]+(\r?\n)/g, '$1');
+    }
+    if (s.ideSettings.insertFinalNewline && content.length > 0 && !content.endsWith('\n')) {
+      content = `${content}\n`;
+    }
+
+    const ssh = parseSshUri(filePath);
+    try {
+      if (ssh) {
+        const profile = s.sshProfiles.find((p) => p.id === ssh.profileId);
+        if (!profile) throw new Error('Perfil SSH desconectado');
+        await sshWriteFile(profile, ssh.remotePath, content);
+      } else {
+        if (!s.workspaceRoot) return;
+        await writeWorkspaceFile(s.workspaceRoot, filePath, content);
+        void tmSaveSnapshot(
+          s.workspaceRoot,
+          filePath,
+          content,
+          silent ? 'auto-guardado' : 'guardado (Ctrl+S)'
+        );
+      }
+
+      set((state) => ({
+        workspacePreviewFile:
+          state.workspacePreviewFile === filePath ? null : state.workspacePreviewFile,
+        workspaceFileContents: {
+          ...state.workspaceFileContents,
+          [filePath]: content,
+        },
+        workspaceSavedContents: {
+          ...state.workspaceSavedContents,
+          [filePath]: content,
+        },
+      }));
+
+      if (!ssh && !silent) {
+        void get().refreshWorkspaceTree();
+        get().pushToast('success', 'Archivo guardado');
+      } else if (ssh && !silent) {
+        get().pushToast('success', 'Archivo guardado en servidor SSH');
+      }
+    } catch (err) {
+      if (!silent) get().pushToast('error', String(err));
+    }
+  },
+
+  saveAllDirtyFiles: async (silent = true) => {
+    const s = get();
+    const dirtyPaths = Object.keys(s.workspaceFileContents).filter(
+      (p) => s.workspaceFileContents[p] !== s.workspaceSavedContents[p]
+    );
+    for (const p of dirtyPaths) {
+      await get().saveFileByPath(p, silent);
+    }
+  },
+
+  saveCurrentWorkspaceFile: async () => {
+    const s = get();
+    const target =
+      s.focusedEditorGroup === 'right' && s.workspaceSplitFile
+        ? s.workspaceSplitFile
+        : s.workspaceActiveFile;
+    if (!target) return;
+    await get().saveFileByPath(target, false);
+  },
+
   runCurrentWorkspaceFile: async () => {
     const s = get();
-    if (!s.workspaceRoot || !s.workspaceActiveFile) return;
-    await s.saveCurrentWorkspaceFile();
+    const target =
+      s.focusedEditorGroup === 'right' && s.workspaceSplitFile
+        ? s.workspaceSplitFile
+        : s.workspaceActiveFile;
+    if (!s.workspaceRoot || !target) return;
+    await s.saveFileByPath(target, true);
     set({ isRunning: true, consoleOpen: true, consoleTab: 'output' });
     const now = new Date().toLocaleTimeString();
     try {
-      const res = await runWorkspaceFile(s.workspaceRoot, s.workspaceActiveFile);
-      const name = s.workspaceActiveFile.split(/[/\\]/).pop() ?? s.workspaceActiveFile;
+      const latestContents = get().workspaceFileContents;
+      const res = await runWorkspaceFile(s.workspaceRoot, target, latestContents);
+      const name = target.split(/[/\\]/).pop() ?? target;
       const entries: ConsoleEntry[] = [
         {
           id: `${Date.now()}-wcmd`,
@@ -1558,6 +2018,53 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       get().pushToast('success', `Rama activa: ${active}`);
     } catch (err) {
       get().pushToast('error', String(err));
+    }
+  },
+
+  fetchWorkspaceGit: async () => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      const msg = await gitFetchRepo(root, get().githubPat);
+      await get().refreshWorkspaceTree();
+      get().pushToast('success', msg);
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  discardWorkspaceFile: async (relPath) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      await gitDiscardFile(root, relPath);
+      await get().refreshWorkspaceTree();
+      get().pushToast('info', `Cambios descartados en ${relPath}`);
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  createAndPublishGithubRepo: async (name, description, isPrivate) => {
+    const { workspaceRoot, githubPat, pushToast } = get();
+    if (!githubPat) {
+      pushToast('error', 'Conecta tu cuenta GitHub (PAT) en Ajustes primero');
+      return;
+    }
+    try {
+      const created = await githubCreateRepo({
+        rootPath: workspaceRoot,
+        name,
+        description,
+        privateRepo: isPrivate,
+        patToken: githubPat,
+      });
+      await get().refreshWorkspaceTree();
+      const repos = await githubListUserRepos(githubPat).catch(() => get().githubRepos);
+      set({ githubRepos: repos });
+      pushToast('success', `Repositorio publicado en GitHub: ${created.fullName}`);
+    } catch (err) {
+      pushToast('error', String(err));
     }
   },
 
@@ -1688,12 +2195,184 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         installedExtensions: installed,
         globalAntigravitySkills: globalSkills,
         extensionCommands: hostResult.commands,
+        extensionStatusBadges: hostResult.statusBadges,
+        extensionEditorActions: hostResult.editorActions,
+        extensionLogs: hostResult.logs,
         loadedSnippetsCount: snippetCount,
         themes: mergedThemes,
       });
     } catch (err) {
       get().pushToast('error', String(err));
     }
+  },
+
+  installVsixFile: async (file) => {
+    try {
+      const installed = await importVsixPackage(file);
+      await get().reloadExtensions();
+      get().pushToast('success', `.vsix importado: ${installed.manifest.name}`);
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  // ============== REMOTE SSH EXPLORER ==============
+  saveSshProfile: async (profile) => {
+    await dbSaveSshProfile(profile);
+    const list = await dbListSshProfiles().catch(() => []);
+    set({ sshProfiles: list });
+    get().pushToast('success', `Perfil SSH "${profile.name}" guardado`);
+  },
+
+  deleteSshProfile: async (id) => {
+    await dbDeleteSshProfile(id);
+    const list = await dbListSshProfiles().catch(() => []);
+    const disconnected = get().activeSshProfileId === id;
+    set((s) => ({
+      sshProfiles: list,
+      ...(disconnected
+        ? {
+            activeSshProfileId: null,
+            sshConnected: false,
+            sshTree: [],
+            sshChildCache: {},
+            sshError: null,
+          }
+        : { activeSshProfileId: s.activeSshProfileId }),
+    }));
+  },
+
+  connectSshProfile: async (profileId, overrideFolder) => {
+    const profile = get().sshProfiles.find((p) => p.id === profileId);
+    if (!profile) return;
+    const targetFolder = (overrideFolder ?? profile.remoteFolder) || '~';
+    set({
+      activeSshProfileId: profileId,
+      sshConnecting: true,
+      sshConnected: false,
+      sshError: null,
+      sshCurrentFolder: targetFolder,
+    });
+    try {
+      const resolvedFolder = await sshTestConnection(profile, targetFolder);
+      const entries = await sshListDir(profile, resolvedFolder);
+      if (resolvedFolder !== profile.remoteFolder) {
+        const updated = { ...profile, remoteFolder: resolvedFolder };
+        await dbSaveSshProfile(updated).catch(() => {});
+      }
+      const latestProfiles = await dbListSshProfiles().catch(() => get().sshProfiles);
+      set({
+        sshProfiles: latestProfiles,
+        sshConnected: true,
+        sshConnecting: false,
+        sshCurrentFolder: resolvedFolder,
+        sshTree: entries,
+        sshChildCache: {},
+      });
+      get().pushToast('success', `SSH conectado a ${profile.username}@${profile.host}`);
+    } catch (err) {
+      const msg = String(err);
+      set({ sshConnecting: false, sshConnected: false, sshError: msg, sshTree: [] });
+      get().pushToast('error', `SSH: ${msg}`);
+    }
+  },
+
+  disconnectSsh: () =>
+    set({
+      sshConnected: false,
+      sshConnecting: false,
+      sshTree: [],
+      sshChildCache: {},
+      sshError: null,
+    }),
+
+  setSshFolder: async (folderPath) => {
+    const id = get().activeSshProfileId;
+    if (!id) return;
+    await get().connectSshProfile(id, folderPath);
+  },
+
+  refreshSshTree: async () => {
+    const s = get();
+    if (!s.activeSshProfileId || !s.sshConnected) return;
+    const profile = s.sshProfiles.find((p) => p.id === s.activeSshProfileId);
+    if (!profile) return;
+    try {
+      const entries = await sshListDir(profile, s.sshCurrentFolder);
+      set({ sshTree: entries, sshChildCache: {} });
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  expandSshDir: async (dirPath) => {
+    const s = get();
+    const profile = s.sshProfiles.find((p) => p.id === s.activeSshProfileId);
+    if (!profile || !s.sshConnected) return;
+    try {
+      const children = await sshListDir(profile, dirPath);
+      set((state) => ({
+        sshChildCache: { ...state.sshChildCache, [dirPath]: children },
+      }));
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  createSshItem: async (fullPath, isDir) => {
+    const s = get();
+    const profile = s.sshProfiles.find((p) => p.id === s.activeSshProfileId);
+    if (!profile || !s.sshConnected) return;
+    try {
+      await sshCreateEntry(profile, fullPath, isDir);
+      await get().refreshSshTree();
+      if (!isDir) {
+        await get().openWorkspaceFile(makeSshUri(profile.id, fullPath));
+      }
+      get().pushToast('success', `${isDir ? 'Carpeta remota' : 'Archivo remoto'} creado`);
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  renameSshItem: async (oldPath, newPath) => {
+    const s = get();
+    const profile = s.sshProfiles.find((p) => p.id === s.activeSshProfileId);
+    if (!profile || !s.sshConnected) return;
+    try {
+      await sshRenameEntry(profile, oldPath, newPath);
+      await get().refreshSshTree();
+      get().pushToast('success', 'Renombrado en servidor SSH');
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  deleteSshItem: async (targetPath, isDir) => {
+    const s = get();
+    const profile = s.sshProfiles.find((p) => p.id === s.activeSshProfileId);
+    if (!profile || !s.sshConnected) return;
+    try {
+      await sshDeleteEntry(profile, targetPath, isDir);
+      get().closeWorkspaceTab(makeSshUri(profile.id, targetPath));
+      await get().refreshSshTree();
+      get().pushToast('info', 'Elemento remoto eliminado');
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  openSshTerminalPty: () => {
+    const s = get();
+    if (!s.activeSshProfileId) {
+      get().pushToast('error', 'Selecciona un perfil SSH primero');
+      return;
+    }
+    set((state) => ({
+      consoleOpen: true,
+      consoleTab: 'terminal',
+      sshTerminalTrigger: state.sshTerminalTrigger + 1,
+    }));
   },
 
   refreshMarketplace: async (query = '', category = 'all') => {

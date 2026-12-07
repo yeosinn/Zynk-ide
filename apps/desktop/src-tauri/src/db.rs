@@ -71,6 +71,18 @@ pub fn init_database(app: &AppHandle) -> Result<Connection, String> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS ssh_profiles (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            host TEXT NOT NULL,
+            port INTEGER NOT NULL DEFAULT 22,
+            username TEXT NOT NULL,
+            auth_method TEXT NOT NULL DEFAULT 'key',
+            private_key_path TEXT NOT NULL DEFAULT '',
+            password TEXT NOT NULL DEFAULT '',
+            remote_folder TEXT NOT NULL DEFAULT '~'
+        );
         ",
     )
     .map_err(|e| format!("Error migrando SQLite: {e}"))?;
@@ -288,5 +300,88 @@ pub fn db_save_auth(
         params![server_url, auth_token, user_json],
     )
     .map_err(|e| format!("Error guardando sesión: {e}"))?;
+    Ok(())
+}
+
+#[derive(Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshProfileRow {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: i64,
+    pub username: String,
+    pub auth_method: String,
+    pub private_key_path: String,
+    pub password: String,
+    pub remote_folder: String,
+}
+
+#[tauri::command]
+pub fn db_list_ssh_profiles(state: tauri::State<DbState>) -> Result<Vec<SshProfileRow>, String> {
+    let conn = state.0.lock().map_err(|_| "Lock SQLite corrupto".to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, host, port, username, auth_method, private_key_path, password, remote_folder FROM ssh_profiles ORDER BY name ASC")
+        .map_err(|e| format!("Error consultando perfiles SSH: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(SshProfileRow {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                host: row.get(2)?,
+                port: row.get(3)?,
+                username: row.get(4)?,
+                auth_method: row.get(5)?,
+                private_key_path: row.get(6)?,
+                password: row.get(7)?,
+                remote_folder: row.get(8)?,
+            })
+        })
+        .map_err(|e| format!("Error leyendo perfiles SSH: {e}"))?;
+
+    Ok(rows.flatten().collect())
+}
+
+#[tauri::command]
+pub fn db_save_ssh_profile(
+    state: tauri::State<DbState>,
+    profile: SshProfileRow,
+) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|_| "Lock SQLite corrupto".to_string())?;
+    conn.execute(
+        "
+        INSERT INTO ssh_profiles (id, name, host, port, username, auth_method, private_key_path, password, remote_folder)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            host = excluded.host,
+            port = excluded.port,
+            username = excluded.username,
+            auth_method = excluded.auth_method,
+            private_key_path = excluded.private_key_path,
+            password = excluded.password,
+            remote_folder = excluded.remote_folder
+        ",
+        params![
+            profile.id,
+            profile.name,
+            profile.host,
+            profile.port,
+            profile.username,
+            profile.auth_method,
+            profile.private_key_path,
+            profile.password,
+            profile.remote_folder
+        ],
+    )
+    .map_err(|e| format!("Error guardando perfil SSH: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn db_delete_ssh_profile(state: tauri::State<DbState>, id: String) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|_| "Lock SQLite corrupto".to_string())?;
+    conn.execute("DELETE FROM ssh_profiles WHERE id = ?1", params![id])
+        .map_err(|e| format!("Error eliminando perfil SSH: {e}"))?;
     Ok(())
 }

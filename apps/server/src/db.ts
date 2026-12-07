@@ -151,6 +151,12 @@ async function seedOfficialExtensions(): Promise<void> {
       zynk.ui.showToast('success', 'Espacios finales limpiados en ' + file.name);
     }
   });
+  if (zynk.menus && zynk.menus.registerEditorAction) {
+    zynk.menus.registerEditorAction({
+      commandId: 'zynk.format.clean',
+      title: 'Formatter: Limpiar / Formatear archivo',
+    });
+  }
 }`,
       },
     },
@@ -269,6 +275,13 @@ async function seedOfficialExtensions(): Promise<void> {
       zynk.ui.showOutput('Analyzer · ' + file.name, report);
     }
   });
+  if (zynk.statusBar && zynk.statusBar.setBadge) {
+    zynk.statusBar.setBadge({
+      label: 'Scan TODOs',
+      commandId: 'zynk.todo-scanner.scan',
+      tooltip: 'Analizar líneas y TODO/FIXME del archivo activo',
+    });
+  }
 }`,
       },
     },
@@ -415,6 +428,70 @@ async function seedOfficialExtensions(): Promise<void> {
           2
         ),
         'SKILL.md': `---\nname: clean-architecture\ndescription: Guía de arquitectura limpia en ZynkIDE\n---\n# Clean Architecture & Commits Skill\n\n- Funciones cortas con retornos tempranos.\n- Sin lógica duplicada: extrae helpers reutilizables.\n- Valida entradas en los límites antes de operar.\n- Propón mensajes de commit claros tipo feat:/fix:/refactor:.\n`,
+      },
+    },
+    {
+      slug: 'zynk.html-starter-kit',
+      name: 'HTML5 + CSS Live Template Kit',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Genera una plantilla moderna HTML5 oscura lista para probar con Live Preview HTML en 1 clic.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.html-starter-kit',
+        name: 'HTML5 + CSS Live Template Kit',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Inserta estructura HTML5 moderna con estilos CSS responsive en el editor.',
+        category: 'commands',
+        permissions: ['editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify(
+          {
+            id: 'zynk.html-starter-kit',
+            name: 'HTML5 + CSS Live Template Kit',
+            version: '1.0.0',
+            author: 'zynk-team',
+            description: 'Inserta estructura HTML5 moderna con estilos CSS responsive en el editor.',
+            category: 'commands',
+            permissions: ['editor:write', 'commands:register', 'toast'],
+            main: './index.js',
+          },
+          null,
+          2
+        ),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'zynk.html.scaffold',
+    title: 'HTML5: Insertar plantilla UI moderna',
+    run: () => {
+      const tpl = \`<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo ZynkIDE</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #090a0d; color: #f3f4f6; display: grid; place-items: center; min-height: 100vh; }
+    .card { padding: 28px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.1); background: #11141d; max-width: 420px; }
+    button { margin-top: 14px; padding: 8px 16px; border: 0; border-radius: 8px; background: #6366f1; color: #fff; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Hola desde ZynkIDE Live Preview</h1>
+    <p>Edita este HTML y míralo actualizarse en tiempo real.</p>
+    <button onclick="console.log('Clic detectado en preview!')">Probar Consola</button>
+  </div>
+</body>
+</html>\`;
+      zynk.editor.setContent(tpl);
+      zynk.ui.showToast('success', 'Plantilla HTML5 insertada — pulsa Probar HTML');
+    }
+  });
+}`,
       },
     },
   ];

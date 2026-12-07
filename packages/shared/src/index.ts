@@ -311,3 +311,75 @@ export interface AiImageAttachment {
   dataBase64: string;
   previewUrl: string;
 }
+
+export type AutoSaveMode = 'off' | 'afterDelay' | 'onFocusChange' | 'onWindowChange';
+
+export interface IdeSettings {
+  autoSave: AutoSaveMode;
+  autoSaveDelayMs: number;
+  fontSize: number;
+  fontFamily: string;
+  tabSize: number;
+  wordWrap: 'on' | 'off';
+  minimap: boolean;
+  lineNumbers: 'on' | 'off' | 'relative';
+  formatOnSave: boolean;
+  smoothScrolling: boolean;
+  cursorBlinking: 'blink' | 'smooth' | 'phase' | 'expand' | 'solid';
+  bracketPairColorization: boolean;
+  terminalFontSize: number;
+  terminalCursorStyle: 'block' | 'underline' | 'bar';
+  terminalShell: 'auto' | 'powershell' | 'cmd' | 'git-bash';
+  defaultFileOpenTarget: 'active' | 'splitRight';
+  trimTrailingWhitespace: boolean;
+  insertFinalNewline: boolean;
+  confirmDelete: boolean;
+}
+
+export interface GitCommitEntry {
+  hash: string;
+  shortHash: string;
+  author: string;
+  relativeDate: string;
+  message: string;
+}
+
+export interface GitAheadBehind {
+  ahead: number;
+  behind: number;
+  hasRemote: boolean;
+  remoteUrl: string | null;
+}
+
+export interface SshProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  authMethod: 'key' | 'password';
+  privateKeyPath: string;
+  password: string;
+  remoteFolder: string;
+}
+
+export interface ExtensionLogEntry {
+  id: string;
+  extId: string;
+  level: 'info' | 'warn' | 'error';
+  message: string;
+  timestamp: string;
+}
+
+export interface ExtensionStatusBadge {
+  extId: string;
+  label: string;
+  commandId?: string;
+  tooltip?: string;
+}
+
+export interface ExtensionEditorAction {
+  extId: string;
+  commandId: string;
+  title: string;
+}

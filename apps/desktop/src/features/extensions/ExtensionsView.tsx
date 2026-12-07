@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react';
+import { useState, type ChangeEvent, type DragEvent } from 'react';
 import type { McpToolInfo } from '@zynkide/shared';
 import {
   Blocks,
@@ -7,6 +7,7 @@ import {
   Cpu,
   Download,
   FileCode2,
+  FolderOpen,
   FolderPlus,
   Palette,
   Play,
@@ -16,6 +17,7 @@ import {
   Search,
   Shapes,
   Sparkles,
+  Terminal,
   Trash2,
   Upload,
   Wrench,
@@ -36,6 +38,8 @@ export function ExtensionsView() {
     loadedSnippetsCount,
     installedExtensions,
     disabledExtensionIds,
+    extensionCommands,
+    extensionLogs,
     marketplaceExtensions,
     lspServers,
     currentUser,
@@ -51,6 +55,8 @@ export function ExtensionsView() {
     createAndOpenExtension,
     publishInstalledExt,
     removeMarketplaceExt,
+    installVsixFile,
+    openLocalFolder,
     probeLspServers,
     pushToast,
   } = useZynkStore();
@@ -85,6 +91,24 @@ export function ExtensionsView() {
       pushToast('error', 'No se pudo leer el archivo .json');
     }
     e.target.value = '';
+  };
+
+  const handleUploadVsixFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      await installVsixFile(file);
+    }
+    e.target.value = '';
+  };
+
+  const handleDropVsix = async (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const file = Array.from(e.dataTransfer.files).find((f) =>
+      f.name.toLowerCase().endsWith('.vsix')
+    );
+    if (file) {
+      await installVsixFile(file);
+    }
   };
 
   const handleInspectServer = async (serverName: string) => {
@@ -333,19 +357,22 @@ export function ExtensionsView() {
                   className="rounded-lg border p-4 text-[var(--text-secondary)]"
                   style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
                 >
-                  No tienes extensiones Zynk instaladas todavía. Instala una desde <strong>Marketplace</strong> o crea una en <strong>Crear Extensión</strong>.
+                  No tienes extensiones Zynk instaladas todavía. Instala una desde <strong>Marketplace</strong>, importa un archivo <code>.vsix</code> o crea una en <strong>Crear Extensión</strong>.
                 </div>
               ) : (
                 <div className="space-y-2">
                   {installedExtensions.map((ext) => {
                     const enabled = !disabledExtensionIds.includes(ext.manifest.id);
+                    const extCmds = extensionCommands.filter(
+                      (c) => c.extensionId === ext.manifest.id
+                    );
                     return (
                       <div
                         key={ext.manifest.id}
                         className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3.5"
                         style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
                       >
-                        <div className="min-w-0 space-y-1">
+                        <div className="min-w-0 space-y-1.5">
                           <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
                             <span>{ext.manifest.name}</span>
                             <span className="font-mono text-[10px] text-[var(--text-muted)]">
@@ -355,6 +382,20 @@ export function ExtensionsView() {
                           <div className="text-[11px] text-[var(--text-secondary)]">
                             {ext.manifest.description}
                           </div>
+                          {enabled && extCmds.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {extCmds.map((cmd) => (
+                                <button
+                                  key={cmd.id}
+                                  onClick={() => void cmd.run()}
+                                  className="flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-medium text-indigo-300 hover:bg-indigo-500/20"
+                                >
+                                  <Play className="h-2.5 w-2.5" />
+                                  {cmd.title}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                           <div className="flex flex-wrap gap-1">
                             {ext.manifest.permissions.map((perm) => (
                               <span
@@ -368,6 +409,16 @@ export function ExtensionsView() {
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                          {!ext.installDir.startsWith('web://') && (
+                            <button
+                              onClick={() => void openLocalFolder(ext.installDir)}
+                              className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              title="Abrir código fuente de esta extensión en el IDE"
+                            >
+                              <FolderOpen className="h-3 w-3" />
+                              Editar
+                            </button>
+                          )}
                           <button
                             onClick={() => void publishInstalledExt(ext)}
                             className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:border-indigo-500/40 hover:text-[var(--text-primary)]"
@@ -400,6 +451,63 @@ export function ExtensionsView() {
                   })}
                 </div>
               )}
+
+              {/* VSIX Drag & Drop Importer + Extension Logs */}
+              <div className="grid grid-cols-1 gap-3 pt-2 md:grid-cols-2">
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => void handleDropVsix(e)}
+                  className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-4 text-center"
+                  style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+                >
+                  <Upload className="h-4 w-4 text-indigo-400" />
+                  <div className="font-medium text-[var(--text-primary)]">
+                    Importar extensión VS Code (.vsix)
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Arrastra un paquete <code>.vsix</code> (temas o snippets) o súbelo manualmente.
+                  </p>
+                  <label className="cursor-pointer rounded border border-[var(--border-hairline)] px-3 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                    Seleccionar .vsix
+                    <input
+                      type="file"
+                      accept=".vsix"
+                      onChange={(e) => void handleUploadVsixFile(e)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <div
+                  className="flex flex-col rounded-lg border p-3"
+                  style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+                >
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <Terminal className="h-3 w-3 text-emerald-400" />
+                    Consola de Extensiones ({extensionLogs.length})
+                  </div>
+                  <div className="selectable-text max-h-28 space-y-1 overflow-y-auto font-mono text-[10.5px]">
+                    {extensionLogs.length === 0 ? (
+                      <div className="text-[var(--text-muted)]">Sin logs recientes.</div>
+                    ) : (
+                      extensionLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className={
+                            log.level === 'error'
+                              ? 'text-red-400'
+                              : log.level === 'warn'
+                                ? 'text-amber-400'
+                                : 'text-[var(--text-secondary)]'
+                          }
+                        >
+                          [{log.extId}] {log.message}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
             </section>
 
             {/* Icon Packs + Themes */}
@@ -732,17 +840,17 @@ export function ExtensionsView() {
               className="space-y-3 rounded-lg border p-5 text-xs"
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
             >
-              <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-                <FileCode2 className="h-4 w-4 text-emerald-400" />
-                SDK rápido `zynk.*` para creadores
-              </div>
-              <p className="text-[var(--text-secondary)]">
-                Cualquier usuario puede programar extensiones limpias sin depender de VS Code. Al crear una extensión se guarda en <code>~/.zynkide/extensions/</code> (o en el navegador en modo Web) y luego puedes publicarla al Marketplace en la pestaña <strong>Instaladas</strong>.
-              </p>
-              <pre
-                className="selectable-text overflow-x-auto rounded border p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]"
-                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-              >{`export function activate(zynk) {
+                <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                  <FileCode2 className="h-4 w-4 text-emerald-400" />
+                  SDK rápido `zynk.*` v3 para creadores
+                </div>
+                <p className="text-[var(--text-secondary)]">
+                  Usa <code>zynk.commands</code>, <code>zynk.editor</code>, <code>zynk.statusBar</code>, <code>zynk.menus.registerEditorAction</code> y <code>zynk.console</code>. Al crear una extensión se guarda en <code>~/.zynkide/extensions/</code> (o en el navegador en modo Web) y puedes publicarla al Marketplace o abrir su carpeta desde <strong>Instaladas</strong>.
+                </p>
+                <pre
+                  className="selectable-text overflow-x-auto rounded border p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                >{`export function activate(zynk) {
   zynk.commands.register({
     id: 'mi-comando',
     title: 'Limpiar selección o insertar fecha',
@@ -755,6 +863,15 @@ export function ExtensionsView() {
       }
       zynk.ui.showToast('success', 'Hecho!');
     }
+  });
+  zynk.statusBar.setBadge({
+    label: 'MiPlugin',
+    commandId: 'mi-comando',
+    tooltip: 'Ejecutar MiPlugin'
+  });
+  zynk.menus.registerEditorAction({
+    commandId: 'mi-comando',
+    title: 'Limpiar / Fecha en cursor'
   });
 }`}</pre>
             </div>

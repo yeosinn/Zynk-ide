@@ -27,6 +27,10 @@ export function App() {
     view,
     learnSubView,
     workspaceRoot,
+    workspaceActiveFile,
+    workspaceSplitFile,
+    workspaceFileContents,
+    ideSettings,
     extensionOutputModal,
     initRuntime,
     setCommandPaletteOpen,
@@ -39,6 +43,7 @@ export function App() {
     runCurrentMissionCode,
     runCurrentWorkspaceFile,
     saveCurrentWorkspaceFile,
+    saveAllDirtyFiles,
     openLocalFolder,
     appendConsoleLog,
   } = useZynkStore();
@@ -125,6 +130,47 @@ export function App() {
     saveCurrentWorkspaceFile,
     openLocalFolder,
   ]);
+
+  // VS Code-style Auto-Save modes (afterDelay, onFocusChange, onWindowChange)
+  useEffect(() => {
+    const mode = ideSettings.autoSave;
+    if (mode === 'off') return;
+
+    if (mode === 'afterDelay') {
+      const delay = Math.max(250, ideSettings.autoSaveDelayMs || 800);
+      const timer = window.setTimeout(() => {
+        void saveAllDirtyFiles(true);
+      }, delay);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [workspaceFileContents, ideSettings.autoSave, ideSettings.autoSaveDelayMs, saveAllDirtyFiles]);
+
+  useEffect(() => {
+    const mode = ideSettings.autoSave;
+    if (mode === 'off') return;
+    const flush = () => {
+      void saveAllDirtyFiles(true);
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    if (mode === 'onWindowChange' || mode === 'afterDelay') {
+      window.addEventListener('blur', flush);
+      document.addEventListener('visibilitychange', onVis);
+      return () => {
+        window.removeEventListener('blur', flush);
+        document.removeEventListener('visibilitychange', onVis);
+      };
+    }
+    return undefined;
+  }, [ideSettings.autoSave, saveAllDirtyFiles]);
+
+  useEffect(() => {
+    if (ideSettings.autoSave === 'onFocusChange') {
+      void saveAllDirtyFiles(true);
+    }
+  }, [workspaceActiveFile, workspaceSplitFile, ideSettings.autoSave, saveAllDirtyFiles]);
 
   const handleGlobalContextMenu = (e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;

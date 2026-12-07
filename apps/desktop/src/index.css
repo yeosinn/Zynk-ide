@@ -96,3 +96,72 @@
   background-color: var(--bg-elevated) !important;
   color: var(--text-primary) !important;
 }
+
+/* Polished glassmorphic styling for Monaco right-click menu, autocomplete, and hovers */
+.monaco-editor .context-view.monaco-menu-container,
+.context-view.monaco-menu-container {
+  background-color: rgba(18, 21, 30, 0.94) !important;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.58) !important;
+  padding: 5px !important;
+  overflow: hidden !important;
+}
+
+html.light .monaco-editor .context-view.monaco-menu-container,
+html.light .context-view.monaco-menu-container {
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  border-color: rgba(17, 24, 39, 0.12) !important;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.15) !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical {
+  background: transparent !important;
+  padding: 0 !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-item {
+  border-radius: 7px !important;
+  margin: 1px 0 !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-menu-item {
+  border-radius: 7px !important;
+  padding: 5px 10px !important;
+  font-family: "Inter", system-ui, sans-serif !important;
+  font-size: 12px !important;
+  line-height: 1.35 !important;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-item.focused > .action-menu-item,
+.monaco-menu .monaco-action-bar.vertical .action-menu-item:hover {
+  background-color: rgba(99, 102, 241, 0.18) !important;
+  color: var(--text-primary) !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .action-label.separator {
+  border-bottom: 1px solid var(--border-hairline) !important;
+  margin: 5px 6px !important;
+  padding: 0 !important;
+  height: 0 !important;
+}
+
+.monaco-menu .monaco-action-bar.vertical .keybinding {
+  font-family: "JetBrains Mono", ui-monospace, monospace !important;
+  font-size: 10.5px !important;
+  opacity: 0.72;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px 5px !important;
+  border-radius: 4px;
+}
+
+.monaco-editor .suggest-widget,
+.monaco-editor .monaco-hover {
+  border-radius: 10px !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45) !important;
+  overflow: hidden !important;
+}

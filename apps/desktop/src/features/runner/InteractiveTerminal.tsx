@@ -14,7 +14,7 @@ import {
 } from '../../core/bridge';
 import { useZynkStore } from '../../core/store';
 import type { ZynkThemeDefinition } from '../../core/themes';
-import type { WorkspaceTreeEntry } from '@zynkide/shared';
+import type { SshProfile, WorkspaceTreeEntry } from '@zynkide/shared';
 
 function buildXtermTheme(theme: ZynkThemeDefinition) {
   return {
@@ -49,16 +49,25 @@ function flattenTree(entries: WorkspaceTreeEntry[]): string[] {
   return out;
 }
 
-export function InteractiveTerminal({ restartToken }: { restartToken: number }) {
+export function InteractiveTerminal({
+  restartToken,
+  sshProfile = null,
+}: {
+  restartToken: number;
+  sshProfile?: SshProfile | null;
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const workspaceRoot = useZynkStore((s) => s.workspaceRoot);
   const themeId = useZynkStore((s) => s.themeId);
   const themes = useZynkStore((s) => s.themes);
+  const ideSettings = useZynkStore((s) => s.ideSettings);
   const workspaceRootRef = useRef<string | null>(workspaceRoot);
   workspaceRootRef.current = workspaceRoot;
+  const sshProfileRef = useRef<SshProfile | null>(sshProfile);
+  sshProfileRef.current = sshProfile;
 
-  // Keep terminal palette synced with active Zynk theme
+  // Keep terminal palette and typography synced with active Zynk theme & settings
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
@@ -66,7 +75,9 @@ export function InteractiveTerminal({ restartToken }: { restartToken: number }) 
     if (active) {
       term.options.theme = buildXtermTheme(active);
     }
-  }, [themeId, themes]);
+    term.options.fontSize = ideSettings.terminalFontSize;
+    term.options.cursorStyle = ideSettings.terminalCursorStyle;
+  }, [themeId, themes, ideSettings.terminalFontSize, ideSettings.terminalCursorStyle]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -75,7 +86,8 @@ export function InteractiveTerminal({ restartToken }: { restartToken: number }) 
     const currentTheme = themes.find((t) => t.id === themeId) ?? themes[0];
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 12.5,
+      cursorStyle: ideSettings.terminalCursorStyle,
+      fontSize: ideSettings.terminalFontSize,
       lineHeight: 1.35,
       fontFamily: '"JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, monospace',
       theme: currentTheme ? buildXtermTheme(currentTheme) : undefined,
@@ -167,7 +179,11 @@ export function InteractiveTerminal({ restartToken }: { restartToken: number }) 
           if (!arg) {
             term.writeln('\r\nUso: node <archivo>');
           } else {
-            const res = await runWorkspaceFile(root, arg);
+            const res = await runWorkspaceFile(
+              root,
+              arg,
+              useZynkStore.getState().workspaceFileContents
+            );
             term.writeln('');
             if (res.stdout) term.writeln(res.stdout.replace(/\n/g, '\r\n'));
             if (res.stderr) term.writeln(`\x1b[31m${res.stderr.replace(/\n/g, '\r\n')}\x1b[0m`);
@@ -235,7 +251,14 @@ export function InteractiveTerminal({ restartToken }: { restartToken: number }) 
             workspaceRootRef.current && !workspaceRootRef.current.startsWith('virtual://')
               ? workspaceRootRef.current
               : null;
-          await ptySpawn(sessionId, cleanRoot, term.cols || 96, term.rows || 20);
+          await ptySpawn(
+            sessionId,
+            cleanRoot,
+            term.cols || 96,
+            term.rows || 20,
+            ideSettings.terminalShell,
+            sshProfileRef.current
+          );
         } catch (err) {
           term.writeln(`\x1b[31mNo se pudo iniciar PTY nativo: ${String(err)}\x1b[0m`);
         }
@@ -265,7 +288,7 @@ export function InteractiveTerminal({ restartToken }: { restartToken: number }) 
       term.dispose();
       termRef.current = null;
     };
-  }, [restartToken, workspaceRoot]);
+  }, [restartToken, workspaceRoot, sshProfile?.id, ideSettings.terminalShell]);
 
   return (
     <div

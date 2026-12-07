@@ -6,6 +6,8 @@ import {
   EyeOff,
   GitBranch,
   Palette,
+  Save,
+  Server,
   Shapes,
   Sparkles,
   Terminal,
@@ -29,11 +31,17 @@ export function StatusBar() {
     appInfo,
     currentUser,
     aiConfig,
+    ideSettings,
+    sshConnected,
+    sshCurrentFolder,
+    extensionCommands,
+    extensionStatusBadges,
     getActiveTheme,
     cycleTheme,
     setIconStyle,
     setPureCodeMode,
     setIdeSidebarTab,
+    setSettingsOpen,
     setView,
   } = useZynkStore();
 
@@ -117,9 +125,48 @@ export function StatusBar() {
         {loadedSnippetsCount > 0 && view === 'editor' && (
           <span className="hidden lg:inline">{loadedSnippetsCount} snippets</span>
         )}
+
+        {extensionStatusBadges.map((badge) => (
+          <button
+            key={badge.extId}
+            onClick={() => {
+              const cmd = extensionCommands.find((c) => c.id === badge.commandId);
+              if (cmd) void cmd.run();
+            }}
+            className="flex items-center gap-1 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-300 hover:bg-indigo-500/25"
+            title={badge.tooltip ?? badge.label}
+          >
+            {badge.label}
+          </button>
+        ))}
+
+        {sshConnected && (
+          <button
+            onClick={() => setIdeSidebarTab('explorer')}
+            className="flex items-center gap-1 text-emerald-400 hover:underline"
+            title={`SSH activo en ${sshCurrentFolder}`}
+          >
+            <Server className="h-3 w-3" />
+            SSH
+          </button>
+        )}
       </div>
 
       <div className="flex items-center gap-4">
+        <button
+          onClick={() => setSettingsOpen(true)}
+          className="hidden items-center gap-1 transition hover:text-[var(--text-primary)] md:flex"
+          title="Modo de Auto-Guardado (clic para configurar)"
+        >
+          <Save className={`h-3 w-3 ${ideSettings.autoSave !== 'off' ? 'text-emerald-400' : ''}`} />
+          {ideSettings.autoSave === 'off'
+            ? 'Guardado manual'
+            : ideSettings.autoSave === 'afterDelay'
+              ? 'AutoSave'
+              : ideSettings.autoSave === 'onWindowChange'
+                ? 'Auto (Ventana)'
+                : 'Auto (Foco)'}
+        </button>
         {activeFilename && (
           <>
             <span>

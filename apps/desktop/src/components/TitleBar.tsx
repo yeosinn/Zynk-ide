@@ -11,6 +11,7 @@ import {
   Play,
   Save,
   Search,
+  Settings,
   Sparkles,
   Square,
   Users,
@@ -34,6 +35,7 @@ export function TitleBar() {
     updateDownloading,
     setView,
     setCommandPaletteOpen,
+    setSettingsOpen,
     setGitCloneOpen,
     toggleEditorRightPanel,
     installAppUpdate,
@@ -45,6 +47,9 @@ export function TitleBar() {
   } = useZynkStore();
 
   const [maximized, setMaximized] = useState(false);
+  const windowHandleRef = useState<{
+    win: Awaited<ReturnType<typeof import('@tauri-apps/api/window')['getCurrentWindow']>> | null;
+  }>(() => ({ win: null }))[0];
 
   useEffect(() => {
     if (!isTauriEnvironment()) return;
@@ -53,6 +58,7 @@ export function TitleBar() {
     (async () => {
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       const win = getCurrentWindow();
+      windowHandleRef.win = win;
       setMaximized(await win.isMaximized());
       unlisten = await win.onResized(async () => {
         setMaximized(await win.isMaximized());
@@ -62,40 +68,40 @@ export function TitleBar() {
     return () => {
       if (unlisten) unlisten();
     };
-  }, []);
+  }, [windowHandleRef]);
 
   const handleMinimize = async () => {
     if (!isTauriEnvironment()) return;
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().minimize();
+    const win = windowHandleRef.win ?? (await import('@tauri-apps/api/window')).getCurrentWindow();
+    await win.minimize();
   };
 
   const handleToggleMaximize = async () => {
     if (!isTauriEnvironment()) return;
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    const win = getCurrentWindow();
+    const win = windowHandleRef.win ?? (await import('@tauri-apps/api/window')).getCurrentWindow();
     await win.toggleMaximize();
     setMaximized(await win.isMaximized());
   };
 
   const handleClose = async () => {
     if (!isTauriEnvironment()) return;
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().close();
+    const win = windowHandleRef.win ?? (await import('@tauri-apps/api/window')).getCurrentWindow();
+    await win.close();
   };
 
-  const handleDragMouseDown = async (e: MouseEvent<HTMLElement>) => {
+  const handleDragMouseDown = (e: MouseEvent<HTMLElement>) => {
     if (!isTauriEnvironment() || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, select, a, [data-no-drag="true"]')) {
       return;
     }
+    const win = windowHandleRef.win;
+    if (!win) return;
     if (e.detail === 2) {
-      await handleToggleMaximize();
+      void handleToggleMaximize();
       return;
     }
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().startDragging();
+    void win.startDragging();
   };
 
   const mission = getActiveMission();
@@ -111,7 +117,7 @@ export function TitleBar() {
   return (
     <header
       data-tauri-drag-region
-      onMouseDown={(e) => void handleDragMouseDown(e)}
+      onMouseDown={handleDragMouseDown}
       className="flex h-9 shrink-0 select-none items-center justify-between border-b pl-3 pr-0"
       style={{
         backgroundColor: 'var(--bg-surface)',
@@ -119,7 +125,7 @@ export function TitleBar() {
       }}
     >
       {/* Left: Brand Mark (opens Landing) + Mode Switcher + Breadcrumb */}
-      <div className="flex min-w-0 items-center gap-2.5">
+      <div data-tauri-drag-region className="flex min-w-0 items-center gap-2.5">
         <button
           onClick={() => setView('landing')}
           className="flex items-center gap-2 rounded px-1 py-0.5 transition hover:bg-white/[0.06]"
@@ -210,10 +216,13 @@ export function TitleBar() {
         </span>
       </div>
 
+      {/* Drag Spacer */}
+      <div data-tauri-drag-region className="h-full min-w-[24px] flex-1" />
+
       {/* Center: Command Search Trigger */}
       <button
         onClick={() => setCommandPaletteOpen(true)}
-        className="hidden h-6 w-64 items-center justify-between rounded-md border px-2.5 text-[11px] text-[var(--text-muted)] transition hover:border-indigo-500/40 hover:text-[var(--text-secondary)] lg:flex"
+        className="hidden h-6 w-64 shrink-0 items-center justify-between rounded-md border px-2.5 text-[11px] text-[var(--text-muted)] transition hover:border-indigo-500/40 hover:text-[var(--text-secondary)] lg:flex"
         style={{
           backgroundColor: 'var(--bg-canvas)',
           borderColor: 'var(--border-hairline)',
@@ -226,8 +235,11 @@ export function TitleBar() {
         <kbd className="font-mono text-[10px] opacity-75">Ctrl+K</kbd>
       </button>
 
-      {/* Right: Contextual Actions + Updater Badge + Window Controls */}
-      <div className="flex h-full items-center">
+      {/* Drag Spacer */}
+      <div data-tauri-drag-region className="h-full min-w-[24px] flex-1" />
+
+      {/* Right: Contextual Actions + Settings + Updater Badge + Window Controls */}
+      <div data-tauri-drag-region className="flex h-full items-center">
         {updateAvailable && (
           <button
             onClick={() => void installAppUpdate()}
@@ -322,6 +334,15 @@ export function TitleBar() {
             </button>
           </div>
         )}
+
+        <button
+          onClick={() => setSettingsOpen(true)}
+          className="mr-1.5 flex h-6 items-center gap-1 rounded px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+          title="Ajustes del IDE (Ctrl+,)"
+        >
+          <Settings className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">Ajustes</span>
+        </button>
 
         {/* Custom Window Controls (shown on Desktop or compact) */}
         {isTauriEnvironment() && (

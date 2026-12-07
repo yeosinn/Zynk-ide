@@ -10,6 +10,7 @@
   "scripts": {
     "dev:desktop": "npm --workspace=apps/desktop run tauri dev",
     "dev:server": "npm --workspace=apps/server run dev",
-    "build:desktop": "npm --workspace=apps/desktop run tauri build"
+    "build:desktop": "npm --prefix apps/desktop run tauri -- build",
+    "build:installer": "npm --prefix apps/desktop run build:installer"
   }
 }

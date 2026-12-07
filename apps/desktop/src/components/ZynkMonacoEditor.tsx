@@ -53,6 +53,7 @@ interface ZynkMonacoEditorProps {
   value: string;
   readOnly?: boolean;
   onChange?: (val: string) => void;
+  onFocusPane?: () => void;
   yjsSession?: YjsCollabSession | null;
 }
 
@@ -62,14 +63,20 @@ export function ZynkMonacoEditor({
   value,
   readOnly = false,
   onChange,
+  onFocusPane,
   yjsSession,
 }: ZynkMonacoEditorProps) {
   const themeId = useZynkStore((s) => s.themeId);
+  const ideSettings = useZynkStore((s) => s.ideSettings);
+  const extensionCommands = useZynkStore((s) => s.extensionCommands);
+  const extensionEditorActions = useZynkStore((s) => s.extensionEditorActions);
   const pendingRevealLocation = useZynkStore((s) => s.pendingRevealLocation);
   const clearPendingRevealLocation = useZynkStore((s) => s.clearPendingRevealLocation);
   const setCursorPosition = useZynkStore((s) => s.setCursorPosition);
   const setDiagnostics = useZynkStore((s) => s.setDiagnostics);
+  const saveFileByPath = useZynkStore((s) => s.saveFileByPath);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const actionDisposablesRef = useRef<monaco.IDisposable[]>([]);
 
   const handleMount: OnMount = (editor, monacoInstance) => {
     editorRef.current = editor;
@@ -77,6 +84,26 @@ export function ZynkMonacoEditor({
 
     editor.onDidFocusEditorText(() => {
       activeEditorHandle = editor;
+      onFocusPane?.();
+    });
+
+    editor.onDidBlurEditorText(() => {
+      const cfg = useZynkStore.getState().ideSettings;
+      if (!readOnly && (cfg.autoSave === 'onFocusChange' || cfg.autoSave === 'onWindowChange')) {
+        void useZynkStore.getState().saveFileByPath(filename, true);
+      }
+    });
+
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, () => {
+      if (readOnly) return;
+      const cfg = useZynkStore.getState().ideSettings;
+      if (cfg.formatOnSave) {
+        void editor.getAction('editor.action.formatDocument')?.run()?.finally(() => {
+          void saveFileByPath(filename, false);
+        });
+      } else {
+        void saveFileByPath(filename, false);
+      }
     });
 
     editor.onDidChangeCursorPosition((e) => {
@@ -100,9 +127,30 @@ export function ZynkMonacoEditor({
 
     editor.onDidDispose(() => {
       markerDisposable.dispose();
+      for (const d of actionDisposablesRef.current) d.dispose();
+      actionDisposablesRef.current = [];
       if (activeEditorHandle === editor) activeEditorHandle = null;
     });
   };
+
+  // Inject extension right-click menu actions dynamically inside Monaco context menu
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    for (const d of actionDisposablesRef.current) d.dispose();
+    actionDisposablesRef.current = extensionEditorActions.map((act, idx) =>
+      editor.addAction({
+        id: `zynk.ctx.${act.commandId}.${idx}`,
+        label: `Zynk: ${act.title}`,
+        contextMenuGroupId: 'navigation',
+        contextMenuOrder: 1.5 + idx * 0.01,
+        run: () => {
+          const found = extensionCommands.find((c) => c.id === act.commandId);
+          if (found) void found.run();
+        },
+      })
+    );
+  }, [extensionEditorActions, extensionCommands]);
 
   // Jump to exact line/column when user clicks a search match
   useEffect(() => {
@@ -184,22 +232,24 @@ export function ZynkMonacoEditor({
         }
         options={{
           readOnly,
-          fontSize: 13.5,
-          lineHeight: 22,
-          fontFamily: '"JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, monospace',
+          fontSize: ideSettings.fontSize,
+          lineHeight: Math.round(ideSettings.fontSize * 1.62),
+          fontFamily: ideSettings.fontFamily,
           fontLigatures: true,
-          minimap: { enabled: false },
+          minimap: { enabled: ideSettings.minimap },
+          lineNumbers: ideSettings.lineNumbers,
+          wordWrap: ideSettings.wordWrap,
           scrollBeyondLastLine: false,
           automaticLayout: true,
-          tabSize: 2,
+          tabSize: ideSettings.tabSize,
           padding: { top: 14, bottom: 14 },
-          smoothScrolling: true,
-          cursorBlinking: 'smooth',
+          smoothScrolling: ideSettings.smoothScrolling,
+          cursorBlinking: ideSettings.cursorBlinking,
           renderLineHighlight: 'line',
           quickSuggestions: { other: true, comments: false, strings: true },
           parameterHints: { enabled: true },
           suggestOnTriggerCharacters: true,
-          bracketPairColorization: { enabled: true },
+          bracketPairColorization: { enabled: ideSettings.bracketPairColorization },
           inlineSuggest: { enabled: true },
         }}
       />

@@ -286,6 +286,22 @@ export function virtualRenameEntry(
   return to;
 }
 
+export function virtualMoveEntry(
+  rootPath: string | null,
+  fromPath: string,
+  targetDirPath: string
+): string {
+  const from = fromPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const destDir = targetDirPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const baseName = from.split('/').pop() ?? from;
+  const to = destDir ? `${destDir}/${baseName}` : baseName;
+  if (from === to) return from;
+  if (to.startsWith(`${from}/`)) {
+    throw new Error('No puedes mover una carpeta dentro de sí misma');
+  }
+  return virtualRenameEntry(rootPath, from, to);
+}
+
 export function virtualSearchFiles(
   rootPath: string | null,
   query: string,

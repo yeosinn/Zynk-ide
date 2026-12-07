@@ -1,29 +1,33 @@
 # Contribuir a ZynkIDE
 
-¡Gracias por ayudar a construir **ZynkIDE**!
+¡Gracias por ayudar a hacer crecer **ZynkIDE**! Este es un proyecto **Open Source bajo licencia MIT**.
 
-## Estructura del repositorio
+## Cómo empezar en local
 
-- `apps/desktop/` — App de escritorio (Tauri v2 + Rust + React + TypeScript + Tailwind v4).
-- `apps/server/` — API ligera y WebSocket para funciones sociales y sincronización.
-- `packages/shared/` — Tipos compartidos.
-- `curriculum/` — Tracks y retos educativos.
+1. Haz fork y clona el repositorio:
+   ```bash
+   git clone https://github.com/yeosinn/Zynk-ide.git
+   cd Zynk-ide
+   npm install
+   ```
+2. Arranca la interfaz de desarrollo:
+   ```bash
+   npm run dev:desktop
+   ```
+3. Para validar antes de abrir un Pull Request:
+   ```bash
+   npm --workspace=apps/desktop run build
+   cd apps/desktop/src-tauri && cargo check && cargo test
+   ```
 
-## Requisitos locales
+## Crear Extensiones Oficiales o de la Comunidad
 
-- Node.js 22+ (recomendado Node 24+)
-- Rust + Cargo (`rustup`)
-- En Linux: dependencias de sistema de Tauri (`libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`).
+Puedes crear extensiones directamente dentro del apartado **Extensiones -> Crear Extensión** de ZynkIDE usando el SDK `zynk.*`:
 
-## Cómo empezar
+- `zynk.commands.register({ id, title, run })`
+- `zynk.editor.getActiveFile()`, `getSelection()`, `replaceSelection()`, `insertAtCursor()`
+- `zynk.statusBar.setBadge({ label, commandId, tooltip })`
+- `zynk.menus.registerEditorAction({ commandId, title })`
+- `zynk.ui.showToast(...)`, `zynk.ui.showOutput(title, content)`
 
-```bash
-npm install
-npm run dev:desktop
-```
-
-## Cómo añadir o mejorar retos
-
-1. Cada reto incluye micro-teoría directa, código inicial limpio, pistas progresivas y tests unitarios reales.
-2. Asegúrate de ejecutar `npm --workspace=apps/desktop run build` y `cargo check` dentro de `apps/desktop/src-tauri` antes de abrir un Pull Request.
-3. Nunca incluyas credenciales, tokens ni archivos `.env` reales en tus commits.
+Cualquier contribución con código limpio, sin lógica duplicada y tipos estrictos en TypeScript o Rust será bienvenida.

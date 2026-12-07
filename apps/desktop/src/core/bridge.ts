@@ -1,6 +1,8 @@
 import type {
   CodeSnippetFile,
+  GitAheadBehind,
   GitBranchList,
+  GitCommitEntry,
   GitIdentity,
   GithubRepoSummary,
   GithubUserProfile,
@@ -14,12 +16,14 @@ import type {
   McpToolInfo,
   MissionTestCase,
   RecentWorkspaceEntry,
+  SshProfile,
   TimeMachineEntry,
   WorkspaceContextFile,
   WorkspaceExtensionsScan,
   WorkspaceSearchMatch,
   WorkspaceTreeEntry,
 } from '@zynkide/shared';
+import { runMultiFileInBrowser } from './browserRunner';
 import { importPublicGithubRepoForWeb } from './githubWeb';
 import {
   VIRTUAL_DEMO_ROOT,
@@ -31,6 +35,7 @@ import {
   virtualGitDiff,
   virtualGitSummary,
   virtualMcpServers,
+  virtualMoveEntry,
   virtualReadFile,
   virtualRenameEntry,
   virtualScanExtensions,
@@ -236,6 +241,22 @@ export async function renameWorkspaceEntry(
   return tauriInvoke<string>('rename_workspace_entry', { rootPath, oldPath, newRelPath });
 }
 
+export async function moveWorkspaceEntry(
+  rootPath: string,
+  fromPath: string,
+  targetDirPath: string
+): Promise<string> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    return virtualMoveEntry(rootPath, toRelPath(rootPath, fromPath), toRelPath(rootPath, targetDirPath));
+  }
+  return tauriInvoke<string>('move_workspace_entry', { rootPath, fromPath, targetDirPath });
+}
+
+export async function previewStartServer(rootPath: string): Promise<string | null> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return null;
+  return tauriInvoke<string>('preview_start_server', { rootPath });
+}
+
 export async function createProjectFromTemplate(
   parentDir: string,
   projectName: string,
@@ -414,6 +435,81 @@ export async function gitStageFile(
 ): Promise<void> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return;
   return tauriInvoke<void>('git_stage_file', { rootPath, relPath, stage });
+}
+
+export async function gitDiscardFile(rootPath: string, relPath: string): Promise<void> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return;
+  return tauriInvoke<void>('git_discard_file', { rootPath, relPath });
+}
+
+export async function gitCommitHistory(rootPath: string, limit = 15): Promise<GitCommitEntry[]> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return [];
+  return tauriInvoke<GitCommitEntry[]>('git_commit_history', { rootPath, limit });
+}
+
+export async function gitCommitDiff(rootPath: string, hash: string): Promise<string> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) return '';
+  return tauriInvoke<string>('git_commit_diff', { rootPath, hash });
+}
+
+export async function gitAheadBehind(rootPath: string): Promise<GitAheadBehind> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    return { ahead: 0, behind: 0, hasRemote: false, remoteUrl: null };
+  }
+  return tauriInvoke<GitAheadBehind>('git_ahead_behind', { rootPath });
+}
+
+export async function gitFetchRepo(rootPath: string, patToken?: string | null): Promise<string> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    return 'Fetch no disponible en modo web';
+  }
+  return tauriInvoke<string>('git_fetch_repo', { rootPath, patToken: patToken ?? null });
+}
+
+export async function githubCreateRepo(params: {
+  rootPath?: string | null;
+  name: string;
+  description?: string;
+  privateRepo: boolean;
+  patToken: string;
+}): Promise<GithubRepoSummary> {
+  if (isTauriEnvironment()) {
+    return tauriInvoke<GithubRepoSummary>('github_create_repo', {
+      rootPath: params.rootPath ?? null,
+      name: params.name,
+      description: params.description ?? null,
+      privateRepo: params.privateRepo,
+      patToken: params.patToken,
+    });
+  }
+  const res = await fetch('https://api.github.com/user/repos', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${params.patToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: params.name,
+      description: params.description ?? '',
+      private: params.privateRepo,
+    }),
+  });
+  if (!res.ok) throw new Error('Error creando repositorio en GitHub');
+  const raw = (await res.json()) as {
+    full_name: string;
+    clone_url: string;
+    private: boolean;
+    default_branch?: string;
+    updated_at?: string;
+  };
+  return {
+    fullName: raw.full_name,
+    cloneUrl: raw.clone_url,
+    private: raw.private,
+    defaultBranch: raw.default_branch || 'main',
+    updatedAt: raw.updated_at || '',
+  };
 }
 
 // ---------- Extensions & Antigravity ----------
@@ -642,13 +738,43 @@ export async function saveAiCheckpoint(
 
 export async function runWorkspaceFile(
   rootPath: string,
-  filePath: string
+  filePath: string,
+  filesSnapshot?: Record<string, string>
 ): Promise<ExecutionResponse> {
   if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
-    const code = virtualReadFile(rootPath, toRelPath(rootPath, filePath));
-    return runInBrowserPreview(code);
+    const rel = toRelPath(rootPath, filePath);
+    const contextMap: Record<string, string> = {};
+    for (const ctx of virtualContextFiles(rootPath)) {
+      contextMap[ctx.path] = ctx.content;
+    }
+    if (filesSnapshot) {
+      for (const [k, v] of Object.entries(filesSnapshot)) {
+        contextMap[toRelPath(rootPath, k)] = v;
+      }
+    }
+    const code = contextMap[rel] ?? virtualReadFile(rootPath, rel);
+    return runMultiFileInBrowser({ entryPath: rel, code, workspaceFiles: contextMap });
   }
-  return tauriInvoke<ExecutionResponse>('run_workspace_file', { rootPath, filePath });
+  try {
+    return await tauriInvoke<ExecutionResponse>('run_workspace_file', { rootPath, filePath });
+  } catch (err) {
+    // Fallback cleanly to multi-file TypeScript/JS browser runner if local Node/Bun isn't installed
+    const msg = String(err);
+    if (msg.includes('No se encontró') || msg.includes('node') || msg.includes('runtime')) {
+      const ctxFiles = await loadWorkspaceTsContext(rootPath).catch(() => []);
+      const contextMap: Record<string, string> = {};
+      for (const f of ctxFiles) contextMap[f.path] = f.content;
+      if (filesSnapshot) {
+        for (const [k, v] of Object.entries(filesSnapshot)) {
+          contextMap[toRelPath(rootPath, k)] = v;
+        }
+      }
+      const rel = toRelPath(rootPath, filePath);
+      const code = contextMap[rel] ?? (await readWorkspaceFile(rootPath, filePath));
+      return runMultiFileInBrowser({ entryPath: rel, code, workspaceFiles: contextMap });
+    }
+    throw err;
+  }
 }
 
 export async function runTerminalCommand(
@@ -673,9 +799,148 @@ export async function ptySpawn(
   sessionId: string,
   cwd: string | null,
   cols: number,
-  rows: number
+  rows: number,
+  shell?: string,
+  sshTarget?: SshProfile | null
 ): Promise<string> {
-  return tauriInvoke<string>('pty_spawn', { sessionId, cwd, cols, rows });
+  return tauriInvoke<string>('pty_spawn', {
+    sessionId,
+    cwd,
+    cols,
+    rows,
+    shell: shell ?? 'auto',
+    sshTarget: sshTarget
+      ? {
+          host: sshTarget.host,
+          port: sshTarget.port,
+          username: sshTarget.username,
+          authMethod: sshTarget.authMethod,
+          privateKeyPath: sshTarget.privateKeyPath,
+          password: sshTarget.password,
+          remoteFolder: sshTarget.remoteFolder,
+        }
+      : null,
+  });
+}
+
+// ---------- Remote SSH ----------
+const WEB_SSH_KEY = 'zynk_ssh_profiles_v1';
+
+export async function dbListSshProfiles(): Promise<SshProfile[]> {
+  if (isTauriEnvironment()) {
+    return tauriInvoke<SshProfile[]>('db_list_ssh_profiles');
+  }
+  try {
+    const raw = window.localStorage.getItem(WEB_SSH_KEY);
+    return raw ? (JSON.parse(raw) as SshProfile[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function dbSaveSshProfile(profile: SshProfile): Promise<void> {
+  if (isTauriEnvironment()) {
+    return tauriInvoke<void>('db_save_ssh_profile', { profile });
+  }
+  const existing = (await dbListSshProfiles()).filter((p) => p.id !== profile.id);
+  window.localStorage.setItem(WEB_SSH_KEY, JSON.stringify([...existing, profile]));
+}
+
+export async function dbDeleteSshProfile(id: string): Promise<void> {
+  if (isTauriEnvironment()) {
+    return tauriInvoke<void>('db_delete_ssh_profile', { id });
+  }
+  const existing = (await dbListSshProfiles()).filter((p) => p.id !== id);
+  window.localStorage.setItem(WEB_SSH_KEY, JSON.stringify(existing));
+}
+
+function connPayload(profile: SshProfile) {
+  return {
+    host: profile.host,
+    port: profile.port,
+    username: profile.username,
+    authMethod: profile.authMethod,
+    privateKeyPath: profile.privateKeyPath,
+    password: profile.password,
+  };
+}
+
+export async function sshTestConnection(
+  profile: SshProfile,
+  remoteFolder: string
+): Promise<string> {
+  if (!isTauriEnvironment()) {
+    throw new Error('La conexión SSH directa requiere la app Desktop de ZynkIDE');
+  }
+  return tauriInvoke<string>('ssh_test_connection', {
+    conn: connPayload(profile),
+    remoteFolder,
+  });
+}
+
+export async function sshListDir(
+  profile: SshProfile,
+  remoteDir: string
+): Promise<WorkspaceTreeEntry[]> {
+  if (!isTauriEnvironment()) return [];
+  return tauriInvoke<WorkspaceTreeEntry[]>('ssh_list_dir', {
+    conn: connPayload(profile),
+    remoteDir,
+  });
+}
+
+export async function sshReadFile(profile: SshProfile, remoteFile: string): Promise<string> {
+  if (!isTauriEnvironment()) throw new Error('SSH requiere Desktop');
+  return tauriInvoke<string>('ssh_read_file', { conn: connPayload(profile), remoteFile });
+}
+
+export async function sshWriteFile(
+  profile: SshProfile,
+  remoteFile: string,
+  content: string
+): Promise<void> {
+  if (!isTauriEnvironment()) throw new Error('SSH requiere Desktop');
+  return tauriInvoke<void>('ssh_write_file', {
+    conn: connPayload(profile),
+    remoteFile,
+    content,
+  });
+}
+
+export async function sshCreateEntry(
+  profile: SshProfile,
+  remotePath: string,
+  isDir: boolean
+): Promise<void> {
+  return tauriInvoke<void>('ssh_create_entry', {
+    conn: connPayload(profile),
+    remotePath,
+    isDir,
+  });
+}
+
+export async function sshRenameEntry(
+  profile: SshProfile,
+  oldPath: string,
+  newPath: string
+): Promise<void> {
+  return tauriInvoke<void>('ssh_rename_entry', {
+    conn: connPayload(profile),
+    oldPath,
+    newPath,
+  });
+}
+
+export async function sshDeleteEntry(
+  profile: SshProfile,
+  targetPath: string,
+  isDir: boolean
+): Promise<void> {
+  return tauriInvoke<void>('ssh_delete_entry', {
+    conn: connPayload(profile),
+    targetPath,
+    isDir,
+  });
 }
 
 export async function ptyWrite(sessionId: string, data: string): Promise<void> {
@@ -758,49 +1023,5 @@ export async function runMissionTests(
 }
 
 export async function runInBrowserPreview(code: string): Promise<ExecutionResponse> {
-  const started = performance.now();
-  const logs: string[] = [];
-  const errors: string[] = [];
-  const mockConsole = {
-    log: (...args: unknown[]) => logs.push(args.map(formatArg).join(' ')),
-    warn: (...args: unknown[]) => logs.push(args.map(formatArg).join(' ')),
-    error: (...args: unknown[]) => errors.push(args.map(formatArg).join(' ')),
-  };
-
-  try {
-    const stripped = code
-      .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
-      .replace(/\bexport\s+(?=(async\s+)?function|const|let|class)/g, '')
-      .replace(/\bexport\s+(?:type|interface)\s+[\s\S]*?\}\n?/g, '');
-    const fn = new Function('console', `"use strict";\n${stripped}`);
-    fn(mockConsole);
-    return {
-      ok: errors.length === 0,
-      stdout: logs.join('\n'),
-      stderr: errors.join('\n'),
-      exitCode: errors.length === 0 ? 0 : 1,
-      timedOut: false,
-      durationMs: Math.round(performance.now() - started),
-      runtimeUsed: 'browser-preview',
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      stdout: logs.join('\n'),
-      stderr: err instanceof Error ? err.message : String(err),
-      exitCode: 1,
-      timedOut: false,
-      durationMs: Math.round(performance.now() - started),
-      runtimeUsed: 'browser-preview',
-    };
-  }
-}
-
-function formatArg(val: unknown): string {
-  if (typeof val === 'string') return val;
-  try {
-    return JSON.stringify(val);
-  } catch {
-    return String(val);
-  }
+  return runMultiFileInBrowser({ entryPath: 'main.ts', code });
 }

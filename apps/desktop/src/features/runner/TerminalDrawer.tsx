@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   CircleX,
   RotateCw,
+  Server,
+  Terminal as TerminalIcon,
   Trash2,
   X,
 } from 'lucide-react';
@@ -26,9 +28,16 @@ export function TerminalDrawer({
     consoleExpanded,
     consoleTab,
     consoleEntries,
+    terminalHeight,
     workspaceRoot,
+    sshConnected,
+    activeSshProfileId,
+    sshProfiles,
+    sshCurrentFolder,
+    sshTerminalTrigger,
     testResultsByMission,
     activeMissionId,
+    setTerminalHeight,
     toggleConsole,
     toggleConsoleExpanded,
     setConsoleTab,
@@ -36,21 +45,44 @@ export function TerminalDrawer({
   } = useZynkStore();
 
   const [ptyRestartToken, setPtyRestartToken] = useState(0);
+  const [ptyMode, setPtyMode] = useState<'local' | 'ssh'>('local');
 
   if (!consoleOpen) return null;
 
   const testResults = testResultsByMission[activeMissionId] ?? [];
+  const activeSshProfile = sshProfiles.find((p) => p.id === activeSshProfileId) ?? null;
+  const isSshMode = ptyMode === 'ssh' || (sshTerminalTrigger > 0 && Boolean(activeSshProfile));
+
+  const startHeightDrag = (startEvt: MouseEvent) => {
+    startEvt.preventDefault();
+    const startY = startEvt.clientY;
+    const initialH = consoleExpanded ? 320 : terminalHeight;
+    const onMove = (moveEvt: globalThis.MouseEvent) => {
+      setTerminalHeight(initialH + (startY - moveEvt.clientY));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   return (
     <div
-      className={`flex shrink-0 flex-col border-t transition-all duration-150 ${
-        consoleExpanded ? 'h-72' : 'h-48'
-      }`}
+      className="relative flex shrink-0 flex-col border-t"
       style={{
+        height: consoleExpanded ? '340px' : `${terminalHeight}px`,
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-hairline)',
       }}
     >
+      {/* Top Drag Resizer Handle */}
+      <div
+        onMouseDown={startHeightDrag}
+        className="h-1 w-full cursor-row-resize bg-transparent transition hover:bg-indigo-500/40"
+        title="Arrastra para ajustar la altura del panel inferior"
+      />
       <div
         className="flex h-8 shrink-0 items-center justify-between border-b px-3 text-[11px]"
         style={{ borderColor: 'var(--border-hairline)' }}
@@ -101,10 +133,45 @@ export function TerminalDrawer({
           <span
             className="hidden max-w-[260px] truncate rounded border px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] sm:inline"
             style={{ borderColor: 'var(--border-hairline)' }}
-            title={workspaceRoot ?? 'Sin carpeta abierta'}
+            title={
+              isSshMode && activeSshProfile
+                ? `${activeSshProfile.username}@${activeSshProfile.host}:${sshCurrentFolder}`
+                : workspaceRoot ?? 'Sin carpeta abierta'
+            }
           >
-            {workspaceRoot ? workspaceRoot : '~'}
+            {isSshMode && activeSshProfile
+              ? `ssh://${activeSshProfile.username}@${activeSshProfile.host}:${sshCurrentFolder}`
+              : workspaceRoot ?? '~'}
           </span>
+
+          {showTerminalInput && consoleTab === 'terminal' && sshConnected && activeSshProfile && (
+            <div className="flex items-center gap-1 rounded border border-[var(--border-hairline)] p-0.5 text-[10px]">
+              <button
+                onClick={() => {
+                  setPtyMode('local');
+                  setPtyRestartToken((n) => n + 1);
+                }}
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
+                  !isSshMode ? 'bg-indigo-600 text-white' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                <TerminalIcon className="h-2.5 w-2.5" />
+                Local
+              </button>
+              <button
+                onClick={() => {
+                  setPtyMode('ssh');
+                  setPtyRestartToken((n) => n + 1);
+                }}
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
+                  isSshMode ? 'bg-emerald-600 text-white' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                <Server className="h-2.5 w-2.5" />
+                SSH
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-1 text-[var(--text-muted)]">
@@ -147,7 +214,10 @@ export function TerminalDrawer({
       {/* Keep InteractiveTerminal mounted across tab switches when showTerminalInput is enabled */}
       {showTerminalInput && (
         <div className={consoleTab === 'terminal' ? 'min-h-0 flex-1' : 'hidden'}>
-          <InteractiveTerminal restartToken={ptyRestartToken} />
+          <InteractiveTerminal
+            restartToken={ptyRestartToken}
+            sshProfile={isSshMode ? activeSshProfile : null}
+          />
         </div>
       )}
 

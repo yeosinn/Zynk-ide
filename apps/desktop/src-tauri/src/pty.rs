@@ -1,5 +1,6 @@
+use crate::ssh_remote::{attach_ssh_askpass, find_ssh_binary, posix_quote, SshAskPassGuard};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -7,10 +8,23 @@ use std::sync::Mutex;
 use std::thread;
 use tauri::{AppHandle, Emitter, State};
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtySshTarget {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_method: String,
+    pub private_key_path: String,
+    pub password: String,
+    pub remote_folder: String,
+}
+
 pub struct PtySession {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
+    _askpass: Option<SshAskPassGuard>,
 }
 
 pub struct PtyState(pub Mutex<HashMap<String, PtySession>>);
@@ -58,16 +72,40 @@ fn normalize_fs_path(raw: &str) -> String {
     trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed).to_string()
 }
 
-fn default_shell_command() -> CommandBuilder {
+fn default_shell_command(pref: Option<&str>) -> CommandBuilder {
+    let mode = pref.unwrap_or("auto");
     #[cfg(target_os = "windows")]
     {
-        let mut cmd = CommandBuilder::new("powershell.exe");
-        cmd.arg("-NoLogo");
-        cmd
+        match mode {
+            "cmd" => CommandBuilder::new("cmd.exe"),
+            "git-bash" => {
+                let candidates = [
+                    r"C:\Program Files\Git\bin\bash.exe",
+                    r"C:\Program Files (x86)\Git\bin\bash.exe",
+                ];
+                if let Some(found) = candidates.iter().find(|p| Path::new(p).exists()) {
+                    let mut cmd = CommandBuilder::new(*found);
+                    cmd.arg("--login");
+                    return cmd;
+                }
+                let mut cmd = CommandBuilder::new("powershell.exe");
+                cmd.arg("-NoLogo");
+                cmd
+            }
+            _ => {
+                let mut cmd = CommandBuilder::new("powershell.exe");
+                cmd.arg("-NoLogo");
+                cmd
+            }
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+        let shell = if mode == "auto" {
+            std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
+        } else {
+            mode.to_string()
+        };
         CommandBuilder::new(shell)
     }
 }
@@ -88,6 +126,8 @@ pub fn pty_spawn(
     cwd: Option<String>,
     cols: Option<u16>,
     rows: Option<u16>,
+    shell: Option<String>,
+    ssh_target: Option<PtySshTarget>,
 ) -> Result<String, String> {
     if session_id.trim().is_empty() {
         return Err("Invalid PTY session_id".to_string());
@@ -113,7 +153,40 @@ pub fn pty_spawn(
         .openpty(size)
         .map_err(|e| format!("Failed to open PTY: {}", e))?;
 
-    let mut cmd = default_shell_command();
+    let mut askpass_guard: Option<SshAskPassGuard> = None;
+    let mut cmd = if let Some(ref ssh) = ssh_target {
+        let mut c = CommandBuilder::new(find_ssh_binary());
+        c.args([
+            "-t",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-p",
+            &ssh.port.to_string(),
+        ]);
+        if ssh.auth_method == "key" && !ssh.private_key_path.trim().is_empty() {
+            c.args(["-i", ssh.private_key_path.trim()]);
+        }
+        if !ssh.password.trim().is_empty() {
+            if let Some((script_path, g)) = attach_ssh_askpass(&ssh.password) {
+                c.env("SSH_ASKPASS", script_path.to_string_lossy().as_ref());
+                c.env("SSH_ASKPASS_REQUIRE", "force");
+                c.env("DISPLAY", "zynkide:0");
+                c.env("ZYNK_SSH_PASS", &ssh.password);
+                askpass_guard = Some(g);
+            }
+        }
+        let target = format!("{}@{}", ssh.username.trim(), ssh.host.trim());
+        c.arg(target);
+        let remote_dir = ssh.remote_folder.trim();
+        if !remote_dir.is_empty() && remote_dir != "~" {
+            let q = posix_quote(remote_dir);
+            c.arg(format!("cd {q} && exec ${{SHELL:-/bin/bash}} -l"));
+        }
+        c
+    } else {
+        default_shell_command(shell.as_deref())
+    };
+
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
 
@@ -152,6 +225,7 @@ pub fn pty_spawn(
                 master: pair.master,
                 writer,
                 child,
+                _askpass: askpass_guard,
             },
         );
     }

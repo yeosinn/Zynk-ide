@@ -4,10 +4,12 @@ mod github_git;
 mod http_client;
 mod lsp;
 mod mcp;
+mod preview_server;
 mod pty;
 mod recent;
 mod runner;
 mod search;
+mod ssh_remote;
 mod timemachine;
 mod workspace;
 
@@ -41,6 +43,7 @@ pub fn run() {
             let conn = db::init_database(app.handle())?;
             app.manage(db::DbState(Mutex::new(conn)));
             app.manage(runner::ProcessState(Mutex::new(None)));
+            app.manage(preview_server::PreviewServerState(Mutex::new(None)));
             app.manage(pty::PtyState(Mutex::new(std::collections::HashMap::new())));
             Ok(())
         })
@@ -72,6 +75,7 @@ pub fn run() {
             workspace::write_workspace_file,
             workspace::create_workspace_entry,
             workspace::rename_workspace_entry,
+            workspace::move_workspace_entry,
             workspace::delete_workspace_entry,
             workspace::create_project_from_template,
             workspace::git_workspace_status,
@@ -98,10 +102,27 @@ pub fn run() {
             github_git::git_list_branches,
             github_git::git_checkout_branch,
             github_git::git_stage_file,
+            github_git::git_discard_file,
+            github_git::git_commit_history,
+            github_git::git_commit_diff,
+            github_git::git_ahead_behind,
+            github_git::git_fetch_repo,
+            github_git::github_create_repo,
             github_git::git_get_identity,
             github_git::git_set_identity,
             github_git::github_verify_pat,
             github_git::github_list_user_repos,
+            preview_server::preview_start_server,
+            ssh_remote::ssh_test_connection,
+            ssh_remote::ssh_list_dir,
+            ssh_remote::ssh_read_file,
+            ssh_remote::ssh_write_file,
+            ssh_remote::ssh_create_entry,
+            ssh_remote::ssh_rename_entry,
+            ssh_remote::ssh_delete_entry,
+            db::db_list_ssh_profiles,
+            db::db_save_ssh_profile,
+            db::db_delete_ssh_profile,
             extensions::ext_list_installed,
             extensions::ext_install_package,
             extensions::ext_uninstall_package,

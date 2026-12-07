@@ -4,6 +4,7 @@ import {
   BookOpen,
   Code2,
   Cpu,
+  Download,
   ExternalLink,
   GitBranch,
   Layers,
@@ -92,6 +93,16 @@ export function LandingView() {
               <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
               <span>Abrir Proyecto Demo</span>
             </button>
+
+            <a
+              href="https://github.com/yeosinn/Zynk-ide/releases/latest"
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Descargar Instalador Desktop</span>
+            </a>
 
             <a
               href="https://github.com/yeosinn/Zynk-ide"

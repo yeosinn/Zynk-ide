@@ -3,20 +3,29 @@ import {
   ArrowDownCircle,
   CheckCircle2,
   Cloud,
+  Code2,
+  FolderCog,
+  Palette,
+  RotateCcw,
+  Search,
   Sparkles,
+  Terminal,
   X,
 } from 'lucide-react';
-import type { AiTutorConfig } from '@zynkide/shared';
-import { GitHubIcon } from './GitHubIcon';
+import type { AiTutorConfig, AutoSaveMode } from '@zynkide/shared';
 import { checkServerHealth } from '../core/apiClient';
 import { isTauriEnvironment } from '../core/bridge';
-import { useZynkStore } from '../core/store';
+import { DEFAULT_IDE_SETTINGS, useZynkStore } from '../core/store';
+import { GitHubIcon } from './GitHubIcon';
+
+type SettingsSection = 'files' | 'editor' | 'terminal' | 'github' | 'ai' | 'appearance';
 
 export function SettingsModal() {
   const {
     settingsOpen,
     serverUrl,
     aiConfig,
+    ideSettings,
     iconStyle,
     pureCodeMode,
     gitIdentity,
@@ -27,6 +36,7 @@ export function SettingsModal() {
     setSettingsOpen,
     setIconStyle,
     setPureCodeMode,
+    updateIdeSettings,
     saveAiConfig,
     saveGitIdentity,
     connectGithubPat,
@@ -36,6 +46,8 @@ export function SettingsModal() {
     pushToast,
   } = useZynkStore();
 
+  const [section, setSection] = useState<SettingsSection>('files');
+  const [searchQuery, setSearchQuery] = useState('');
   const [aiForm, setAiForm] = useState<AiTutorConfig>(aiConfig);
   const [gitName, setGitName] = useState(gitIdentity.name);
   const [gitEmail, setGitEmail] = useState(gitIdentity.email);
@@ -52,6 +64,11 @@ export function SettingsModal() {
   }, [settingsOpen, aiConfig, gitIdentity]);
 
   if (!settingsOpen) return null;
+
+  const q = searchQuery.trim().toLowerCase();
+  const matches = (keywords: string) => !q || keywords.toLowerCase().includes(q);
+  const showSection = (id: SettingsSection, keywords: string) =>
+    q ? matches(keywords) : section === id;
 
   const testCloud = async () => {
     setHealthText('Comprobando...');
@@ -92,7 +109,7 @@ export function SettingsModal() {
     }
   };
 
-  const handleSave = async () => {
+  const handleSaveAndClose = async () => {
     await saveAiConfig(aiForm);
     if (gitName.trim() && gitEmail.trim() && (gitName !== gitIdentity.name || gitEmail !== gitIdentity.email)) {
       await saveGitIdentity(gitName, gitEmail).catch(() => {});
@@ -100,237 +117,583 @@ export function SettingsModal() {
     setSettingsOpen(false);
   };
 
+  const navItems: { id: SettingsSection; label: string; icon: typeof FolderCog }[] = [
+    { id: 'files', label: 'Archivos y AutoSave', icon: FolderCog },
+    { id: 'editor', label: 'Editor Monaco', icon: Code2 },
+    { id: 'terminal', label: 'Terminal PTY', icon: Terminal },
+    { id: 'github', label: 'GitHub & Git', icon: Sparkles },
+    { id: 'ai', label: 'Agente IA', icon: Sparkles },
+    { id: 'appearance', label: 'Apariencia y Cloud', icon: Palette },
+  ];
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
       onClick={() => setSettingsOpen(false)}
     >
       <div
-        className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-lg border p-5"
+        className="flex h-[82vh] max-h-[680px] w-full max-w-3xl flex-col overflow-hidden rounded-xl border shadow-2xl"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           borderColor: 'var(--border-hairline)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Ajustes de ZynkIDE</h2>
-          <button
-            onClick={() => setSettingsOpen(false)}
-            className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="space-y-5 text-xs">
-          {/* Single Cloud Server Status */}
-          <div className="flex items-center justify-between rounded-md border p-3" style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}>
-            <div className="flex items-center gap-2">
-              <Cloud className="h-4 w-4 text-emerald-400" />
-              <div>
-                <div className="font-medium text-[var(--text-primary)]">Zynk Cloud Oficial</div>
-                <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                  {healthText ?? 'Social, Marketplace y Live Share en un servidor único'}
-                </div>
-              </div>
-            </div>
-            <button
-              onClick={() => void testCloud()}
-              className="rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              Verificar
-            </button>
+        {/* Top Bar + Search */}
+        <div
+          className="flex items-center justify-between gap-3 border-b px-5 py-3.5"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Ajustes de ZynkIDE (Ctrl+,)
+            </h2>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Los ajustes de AutoSave, Editor y Terminal se aplican al instante.
+            </p>
           </div>
 
-          {/* GitHub Account + Git Identity */}
-          <div className="space-y-2.5 border-t pt-4" style={{ borderColor: 'var(--border-hairline)' }}>
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                <GitHubIcon className="h-3.5 w-3.5 text-indigo-400" />
-                Cuenta GitHub & Identidad Git (Commits / Push)
-              </span>
-              {githubUser && (
-                <button
-                  onClick={() => void disconnectGithubPat()}
-                  className="text-[11px] text-red-400 hover:underline"
-                >
-                  Desconectar @{githubUser.login}
-                </button>
-              )}
-            </div>
-
-            {githubUser ? (
-              <div className="flex items-center gap-2.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-300">
-                <img src={githubUser.avatarUrl} alt={githubUser.login} className="h-6 w-6 rounded-full" />
-                <span>
-                  GitHub conectado como <strong>@{githubUser.login}</strong> (listo para clonar privados, Pull y Push)
-                </span>
-              </div>
-            ) : (
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={patInput}
-                  onChange={(e) => setPatInput(e.target.value)}
-                  placeholder="GitHub Personal Access Token (ghp_...)"
-                  className="flex-1 rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                />
-                <button
-                  disabled={!patInput.trim() || connectingGh}
-                  onClick={() => void handleConnectGithub()}
-                  className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
-                >
-                  {connectingGh ? 'Verificando...' : 'Conectar'}
-                </button>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={gitName}
-                onChange={(e) => setGitName(e.target.value)}
-                placeholder="git user.name (ej. Jordi)"
-                className="rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-              />
-              <input
-                value={gitEmail}
-                onChange={(e) => setGitEmail(e.target.value)}
-                placeholder="git user.email (tu@email.com)"
-                className="rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-              />
-            </div>
-          </div>
-
-          {/* Multi-AI Config */}
-          <div className="space-y-2.5 border-t pt-4" style={{ borderColor: 'var(--border-hairline)' }}>
-            <label className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-              <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
-              Motor Multi-IA (Multimodal + Tutor)
-            </label>
-
-            <select
-              value={aiForm.provider}
-              onChange={(e) => handleProviderChange(e.target.value as AiTutorConfig['provider'])}
-              className="w-full rounded-md border px-2.5 py-1.5 text-xs outline-none"
+          <div className="flex items-center gap-2">
+            <div
+              className="flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs"
               style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
             >
-              <option value="none">Desactivado (solo pistas curadas)</option>
-              <option value="ollama">Ollama Local (Gratis, offline)</option>
-              <option value="gemini">Google Gemini (Soporta capturas)</option>
-              <option value="claude">Anthropic Claude (Soporta capturas)</option>
-              <option value="openai_compatible">OpenAI / OpenRouter / Groq</option>
-            </select>
+              <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar ajuste (autosave, font, tab...)"
+                className="w-52 bg-transparent outline-none placeholder:text-[var(--text-muted)]"
+              />
+            </div>
 
-            {aiForm.provider !== 'none' && (
-              <div className="space-y-2">
-                {(aiForm.provider === 'ollama' || aiForm.provider === 'openai_compatible') && (
-                  <input
-                    value={aiForm.baseUrl}
-                    onChange={(e) => setAiForm({ ...aiForm, baseUrl: e.target.value })}
-                    placeholder="Base URL"
-                    className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                  />
-                )}
-                <input
-                  value={aiForm.model}
-                  onChange={(e) => setAiForm({ ...aiForm, model: e.target.value })}
-                  placeholder="Modelo (ej. gemini-2.5-flash, claude-3-5-sonnet-latest)"
-                  className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                />
-                {aiForm.provider !== 'ollama' && (
-                  <input
-                    type="password"
-                    value={aiForm.apiKey}
-                    onChange={(e) => setAiForm({ ...aiForm, apiKey: e.target.value })}
-                    placeholder="API Key (guardada en SQLite local)"
-                    className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                  />
-                )}
+            <button
+              onClick={() => setSettingsOpen(false)}
+              className="rounded p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body: Left Category Nav + Right Settings Scroll Area */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {!q && (
+            <nav
+              className="w-48 shrink-0 space-y-1 border-r p-2.5 text-xs"
+              style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+            >
+              {navItems.map((item) => {
+                const active = section === item.id;
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => setSection(item.id)}
+                    className={`flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition ${
+                      active
+                        ? 'bg-indigo-600/20 font-medium text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    {item.id === 'github' ? (
+                      <GitHubIcon className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                    )}
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+
+              <div className="pt-4">
+                <button
+                  onClick={() => {
+                    updateIdeSettings(DEFAULT_IDE_SETTINGS);
+                    pushToast('info', 'Ajustes del editor restablecidos');
+                  }}
+                  className="flex w-full items-center gap-1.5 rounded px-2.5 py-1.5 text-[11px] text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-[var(--text-primary)]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Restablecer defecto
+                </button>
               </div>
+            </nav>
+          )}
+
+          <div className="flex-1 space-y-6 overflow-y-auto p-5 text-xs">
+            {/* FILES & AUTO-SAVE */}
+            {showSection('files', 'files autoSave autoguardado ventana foco delay whitespace split abrir') && (
+              <section className="space-y-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
+                  Archivos y Auto-Guardado (Estilo VS Code)
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="font-medium text-[var(--text-primary)]">
+                    Modo de Auto-Guardado (<code>files.autoSave</code>)
+                  </label>
+                  <select
+                    value={ideSettings.autoSave}
+                    onChange={(e) => updateIdeSettings({ autoSave: e.target.value as AutoSaveMode })}
+                    className="w-full rounded-md border px-2.5 py-1.5 outline-none"
+                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                  >
+                    <option value="afterDelay">afterDelay — Guardar automáticamente todo el rato tras pausa</option>
+                    <option value="onWindowChange">onWindowChange — Guardar al cambiar de ventana (Alt+Tab)</option>
+                    <option value="onFocusChange">onFocusChange — Guardar al cambiar de archivo o perder foco</option>
+                    <option value="off">off — Guardado manual únicamente (Ctrl+S)</option>
+                  </select>
+                </div>
+
+                {ideSettings.autoSave === 'afterDelay' && (
+                  <div className="space-y-1.5">
+                    <label className="flex items-center justify-between text-[var(--text-secondary)]">
+                      <span>Retardo de Auto-Guardado (ms)</span>
+                      <span className="font-mono text-[var(--text-primary)]">{ideSettings.autoSaveDelayMs} ms</span>
+                    </label>
+                    <input
+                      type="range"
+                      min={250}
+                      max={3000}
+                      step={50}
+                      value={ideSettings.autoSaveDelayMs}
+                      onChange={(e) => updateIdeSettings({ autoSaveDelayMs: Number(e.target.value) })}
+                      className="w-full accent-indigo-500"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="font-medium text-[var(--text-primary)]">
+                    Comportamiento al hacer clic en un archivo
+                  </label>
+                  <select
+                    value={ideSettings.defaultFileOpenTarget}
+                    onChange={(e) =>
+                      updateIdeSettings({
+                        defaultFileOpenTarget: e.target.value as 'active' | 'splitRight',
+                      })
+                    }
+                    className="w-full rounded-md border px-2.5 py-1.5 outline-none"
+                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                  >
+                    <option value="active">Abrir en pestaña actual / encima (grupo con foco)</option>
+                    <option value="splitRight">Abrir siempre a la derecha (Split View)</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-[var(--border-hairline)] p-2.5">
+                    <input
+                      type="checkbox"
+                      checked={ideSettings.trimTrailingWhitespace}
+                      onChange={(e) => updateIdeSettings({ trimTrailingWhitespace: e.target.checked })}
+                      className="accent-indigo-500"
+                    />
+                    <span>Recortar espacios al final de línea</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-[var(--border-hairline)] p-2.5">
+                    <input
+                      type="checkbox"
+                      checked={ideSettings.insertFinalNewline}
+                      onChange={(e) => updateIdeSettings({ insertFinalNewline: e.target.checked })}
+                      className="accent-indigo-500"
+                    />
+                    <span>Insertar salto de línea al guardar</span>
+                  </label>
+                </div>
+              </section>
             )}
-          </div>
 
-          {/* Icon Style + Pure Code Mode */}
-          <div className="grid grid-cols-2 gap-3 border-t pt-4" style={{ borderColor: 'var(--border-hairline)' }}>
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-medium text-[var(--text-secondary)]">
-                Iconos de archivos
-              </label>
-              <select
-                value={iconStyle}
-                onChange={(e) => setIconStyle(e.target.value as 'colored' | 'mono')}
-                className="w-full rounded-md border px-2.5 py-1.5 text-xs outline-none"
-                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-              >
-                <option value="colored">A color (por lenguaje)</option>
-                <option value="mono">Monocromo minimalista</option>
-              </select>
-            </div>
+            {/* EDITOR MONACO */}
+            {showSection('editor', 'editor monaco fuente fontSize tabSize wordWrap minimap lineNumbers formatOnSave cursor bracket') && (
+              <section className="space-y-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
+                  Editor Monaco
+                </div>
 
-            <div className="flex flex-col justify-end pb-1">
-              <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-primary)]">
-                <input
-                  type="checkbox"
-                  checked={pureCodeMode}
-                  onChange={(e) => setPureCodeMode(e.target.checked)}
-                  className="accent-indigo-500"
-                />
-                Modo Puro Código (sin IA)
-              </label>
-            </div>
-          </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[var(--text-secondary)]">Tamaño fuente ({ideSettings.fontSize}px)</label>
+                    <input
+                      type="range"
+                      min={11}
+                      max={22}
+                      step={0.5}
+                      value={ideSettings.fontSize}
+                      onChange={(e) => updateIdeSettings({ fontSize: Number(e.target.value) })}
+                      className="w-full accent-indigo-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[var(--text-secondary)]">Tabulación (espacios)</label>
+                    <select
+                      value={ideSettings.tabSize}
+                      onChange={(e) => updateIdeSettings({ tabSize: Number(e.target.value) })}
+                      className="w-full rounded border px-2 py-1.5 outline-none"
+                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                    >
+                      <option value={2}>2 espacios</option>
+                      <option value={4}>4 espacios</option>
+                      <option value={8}>8 espacios</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[var(--text-secondary)]">Números de línea</label>
+                    <select
+                      value={ideSettings.lineNumbers}
+                      onChange={(e) =>
+                        updateIdeSettings({ lineNumbers: e.target.value as 'on' | 'off' | 'relative' })
+                      }
+                      className="w-full rounded border px-2 py-1.5 outline-none"
+                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                    >
+                      <option value="on">Normales (on)</option>
+                      <option value="relative">Relativos (Vim)</option>
+                      <option value="off">Ocultos (off)</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[var(--text-secondary)]">Animación cursor</label>
+                    <select
+                      value={ideSettings.cursorBlinking}
+                      onChange={(e) =>
+                        updateIdeSettings({
+                          cursorBlinking: e.target.value as 'blink' | 'smooth' | 'phase' | 'expand' | 'solid',
+                        })
+                      }
+                      className="w-full rounded border px-2 py-1.5 outline-none"
+                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                    >
+                      <option value="smooth">Suave (smooth)</option>
+                      <option value="blink">Clásico (blink)</option>
+                      <option value="phase">Pulso (phase)</option>
+                      <option value="solid">Fijo (solid)</option>
+                    </select>
+                  </div>
+                </div>
 
-          {/* Auto-Updater */}
-          <div
-            className="flex items-center justify-between border-t pt-3 font-mono text-[11px] text-[var(--text-muted)]"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <span>
-              {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.1.0'}
-            </span>
-            {isTauriEnvironment() && (
-              updateAvailable ? (
-                <button
-                  disabled={updateDownloading}
-                  onClick={() => void installAppUpdate()}
-                  className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 font-sans text-[11px] font-medium text-white"
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-[var(--border-hairline)] p-2">
+                    <input
+                      type="checkbox"
+                      checked={ideSettings.wordWrap === 'on'}
+                      onChange={(e) => updateIdeSettings({ wordWrap: e.target.checked ? 'on' : 'off' })}
+                      className="accent-indigo-500"
+                    />
+                    <span>Ajuste de línea (Word Wrap)</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-[var(--border-hairline)] p-2">
+                    <input
+                      type="checkbox"
+                      checked={ideSettings.minimap}
+                      onChange={(e) => updateIdeSettings({ minimap: e.target.checked })}
+                      className="accent-indigo-500"
+                    />
+                    <span>Mostrar Minimapa</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-[var(--border-hairline)] p-2">
+                    <input
+                      type="checkbox"
+                      checked={ideSettings.formatOnSave}
+                      onChange={(e) => updateIdeSettings({ formatOnSave: e.target.checked })}
+                      className="accent-indigo-500"
+                    />
+                    <span>Formatear al guardar (Ctrl+S)</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-[var(--border-hairline)] p-2">
+                    <input
+                      type="checkbox"
+                      checked={ideSettings.bracketPairColorization}
+                      onChange={(e) => updateIdeSettings({ bracketPairColorization: e.target.checked })}
+                      className="accent-indigo-500"
+                    />
+                    <span>Colorear pares de llaves</span>
+                  </label>
+                </div>
+              </section>
+            )}
+
+            {/* TERMINAL */}
+            {showSection('terminal', 'terminal pty shell powershell cmd bash fontSize cursor') && (
+              <section className="space-y-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
+                  Terminal PTY Integrada
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <label className="text-[var(--text-secondary)]">Fuente ({ideSettings.terminalFontSize}px)</label>
+                    <input
+                      type="range"
+                      min={10}
+                      max={18}
+                      step={0.5}
+                      value={ideSettings.terminalFontSize}
+                      onChange={(e) => updateIdeSettings({ terminalFontSize: Number(e.target.value) })}
+                      className="w-full accent-indigo-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[var(--text-secondary)]">Estilo cursor</label>
+                    <select
+                      value={ideSettings.terminalCursorStyle}
+                      onChange={(e) =>
+                        updateIdeSettings({
+                          terminalCursorStyle: e.target.value as 'block' | 'underline' | 'bar',
+                        })
+                      }
+                      className="w-full rounded border px-2 py-1.5 outline-none"
+                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                    >
+                      <option value="block">Bloque</option>
+                      <option value="bar">Barra vertical</option>
+                      <option value="underline">Subrayado</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[var(--text-secondary)]">Shell predeterminada</label>
+                    <select
+                      value={ideSettings.terminalShell}
+                      onChange={(e) =>
+                        updateIdeSettings({
+                          terminalShell: e.target.value as 'auto' | 'powershell' | 'cmd' | 'git-bash',
+                        })
+                      }
+                      className="w-full rounded border px-2 py-1.5 outline-none"
+                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                    >
+                      <option value="auto">Automática</option>
+                      <option value="powershell">Windows PowerShell</option>
+                      <option value="cmd">Símbolo del sistema (CMD)</option>
+                      <option value="git-bash">Git Bash</option>
+                    </select>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* GITHUB & GIT */}
+            {showSection('github', 'github pat git commit push pull nombre email identidad') && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
+                    <GitHubIcon className="h-3.5 w-3.5" />
+                    Cuenta GitHub & Identidad Git
+                  </span>
+                  {githubUser && (
+                    <button
+                      onClick={() => void disconnectGithubPat()}
+                      className="text-[11px] text-red-400 hover:underline"
+                    >
+                      Desconectar @{githubUser.login}
+                    </button>
+                  )}
+                </div>
+
+                {githubUser ? (
+                  <div
+                    className="flex items-center gap-2.5 rounded-md border p-2.5"
+                    style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
+                  >
+                    <img src={githubUser.avatarUrl} alt={githubUser.login} className="h-7 w-7 rounded-full" />
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      GitHub conectado como <strong className="text-[var(--text-primary)]">@{githubUser.login}</strong> (listo para clonar privados, crear repos, Pull y Push).
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex gap-1.5">
+                    <input
+                      type="password"
+                      value={patInput}
+                      onChange={(e) => setPatInput(e.target.value)}
+                      placeholder="GitHub Personal Access Token (ghp_...)"
+                      className="min-w-0 flex-1 rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                    />
+                    <button
+                      disabled={connectingGh || !patInput.trim()}
+                      onClick={() => void handleConnectGithub()}
+                      className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+                    >
+                      {connectingGh ? '...' : 'Conectar'}
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={gitName}
+                    onChange={(e) => setGitName(e.target.value)}
+                    placeholder="git config user.name"
+                    className="rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                  />
+                  <input
+                    value={gitEmail}
+                    onChange={(e) => setGitEmail(e.target.value)}
+                    placeholder="git config user.email"
+                    className="rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                  />
+                </div>
+              </section>
+            )}
+
+            {/* AI AGENT */}
+            {showSection('ai', 'ia agente ollama gemini claude openai modelo key puro codigo') && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Agente IA Multimodal
+                  </span>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                    <input
+                      type="checkbox"
+                      checked={pureCodeMode}
+                      onChange={(e) => setPureCodeMode(e.target.checked)}
+                      className="accent-indigo-500"
+                    />
+                    Modo Puro Código (ocultar IA)
+                  </label>
+                </div>
+
+                <select
+                  value={aiForm.provider}
+                  onChange={(e) => handleProviderChange(e.target.value as AiTutorConfig['provider'])}
+                  className="w-full rounded-md border px-2.5 py-1.5 text-xs outline-none"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                 >
-                  <ArrowDownCircle className="h-3 w-3" />
-                  {updateDownloading ? 'Instalando...' : `Actualizar a v${updateAvailable.version}`}
-                </button>
-              ) : (
-                <button
-                  onClick={() => void checkForAppUpdates(false)}
-                  className="flex items-center gap-1 text-indigo-400 hover:underline"
+                  <option value="none">Desactivado</option>
+                  <option value="ollama">Ollama Local (privado)</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="claude">Anthropic Claude</option>
+                  <option value="openai_compatible">OpenAI / Compatible</option>
+                </select>
+
+                {aiForm.provider !== 'none' && (
+                  <div className="space-y-2">
+                    <input
+                      value={aiForm.baseUrl}
+                      onChange={(e) => setAiForm({ ...aiForm, baseUrl: e.target.value })}
+                      placeholder="Base URL"
+                      className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                    />
+                    <input
+                      value={aiForm.model}
+                      onChange={(e) => setAiForm({ ...aiForm, model: e.target.value })}
+                      placeholder="Modelo (ej. gemini-2.5-flash, claude-3-5-sonnet-latest)"
+                      className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                    />
+                    {aiForm.provider !== 'ollama' && (
+                      <input
+                        type="password"
+                        value={aiForm.apiKey}
+                        onChange={(e) => setAiForm({ ...aiForm, apiKey: e.target.value })}
+                        placeholder="API Key (guardada localmente)"
+                        className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                      />
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* APPEARANCE, CLOUD & UPDATES */}
+            {showSection('appearance', 'apariencia iconos cloud servidor updater actualizar version') && (
+              <section className="space-y-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
+                  Apariencia, Zynk Cloud y Actualizaciones
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[var(--text-secondary)]">Iconos de archivos en el Explorador</label>
+                  <select
+                    value={iconStyle}
+                    onChange={(e) => setIconStyle(e.target.value as 'colored' | 'mono')}
+                    className="w-full rounded-md border px-2.5 py-1.5 outline-none"
+                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                  >
+                    <option value="colored">A color (por lenguaje)</option>
+                    <option value="mono">Monocromo minimalista</option>
+                  </select>
+                </div>
+
+                <div
+                  className="flex items-center justify-between rounded-md border p-3"
+                  style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
                 >
-                  <CheckCircle2 className="h-3 w-3" />
-                  Buscar actualizaciones
-                </button>
-              )
+                  <div className="flex items-center gap-2">
+                    <Cloud className="h-4 w-4 text-emerald-400" />
+                    <div>
+                      <div className="font-medium text-[var(--text-primary)]">Zynk Cloud Oficial</div>
+                      <div className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                        {healthText ?? 'Servidor único apide.zynkapp.es (Social, Marketplace, Yjs)'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => void testCloud()}
+                    className="rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    Comprobar
+                  </button>
+                </div>
+
+                <div
+                  className="flex items-center justify-between rounded-md border p-3 font-mono text-[11px] text-[var(--text-muted)]"
+                  style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
+                >
+                  <span>
+                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.1.0'}
+                  </span>
+                  {isTauriEnvironment() &&
+                    (updateAvailable ? (
+                      <button
+                        disabled={updateDownloading}
+                        onClick={() => void installAppUpdate()}
+                        className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 font-sans text-[11px] font-medium text-white"
+                      >
+                        <ArrowDownCircle className="h-3 w-3" />
+                        {updateDownloading ? 'Instalando...' : `Actualizar a v${updateAvailable.version}`}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => void checkForAppUpdates(false)}
+                        className="flex items-center gap-1 text-indigo-400 hover:underline"
+                      >
+                        <CheckCircle2 className="h-3 w-3" />
+                        Buscar actualizaciones
+                      </button>
+                    ))}
+                </div>
+              </section>
             )}
           </div>
         </div>
 
-        <div className="mt-5 flex justify-end gap-2">
+        {/* Footer */}
+        <div
+          className="flex items-center justify-end gap-2 border-t px-5 py-3"
+          style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-surface)' }}
+        >
           <button
             onClick={() => setSettingsOpen(false)}
             className="rounded-md border px-3 py-1.5 text-xs text-[var(--text-secondary)]"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            Cancelar
+            Cerrar
           </button>
           <button
-            onClick={() => void handleSave()}
+            onClick={() => void handleSaveAndClose()}
             className="rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
           >
-            Guardar ajustes
+            Guardar IA/Git y cerrar
           </button>
         </div>
       </div>

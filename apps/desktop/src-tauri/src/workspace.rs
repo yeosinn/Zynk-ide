@@ -212,6 +212,42 @@ pub fn rename_workspace_entry(
 }
 
 #[tauri::command]
+pub fn move_workspace_entry(
+    root_path: String,
+    from_path: String,
+    target_dir_path: String,
+) -> Result<String, String> {
+    let root = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
+    let from = resolve_within_root(&root_path, &from_path)?;
+    if from == root {
+        return Err("No puedes mover la carpeta raíz".to_string());
+    }
+    let dest_dir = if target_dir_path.trim().is_empty() {
+        root.clone()
+    } else {
+        resolve_within_root(&root_path, &target_dir_path)?
+    };
+    if !dest_dir.is_dir() {
+        return Err("La carpeta destino no es un directorio".to_string());
+    }
+    if from.is_dir() && dest_dir.starts_with(&from) {
+        return Err("No puedes mover una carpeta dentro de sí misma".to_string());
+    }
+    let name = from
+        .file_name()
+        .ok_or_else(|| "Nombre de origen inválido".to_string())?;
+    let to = dest_dir.join(name);
+    if to == from {
+        return Ok(clean_unc_string(&from));
+    }
+    if to.exists() {
+        return Err("Ya existe un archivo o carpeta con ese nombre en el destino".to_string());
+    }
+    fs::rename(&from, &to).map_err(|e| format!("No se pudo mover: {e}"))?;
+    Ok(clean_unc_string(&to))
+}
+
+#[tauri::command]
 pub fn delete_workspace_entry(root_path: String, target_path: String) -> Result<(), String> {
     let root = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
     let resolved = resolve_within_root(&root_path, &target_path)?;

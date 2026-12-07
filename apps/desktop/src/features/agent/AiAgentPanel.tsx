@@ -62,6 +62,8 @@ export function AiAgentPanel() {
   const [images, setImages] = useState<AiImageAttachment[]>([]);
   const [attachedPaths, setAttachedPaths] = useState<string[]>([]);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [attachedInlineExtras, setAttachedInlineExtras] = useState<{ name: string; content: string }[]>([]);
   const [pendingPatch, setPendingPatch] = useState<{
     filename: string;
     original: string;
@@ -113,10 +115,50 @@ export function AiAgentPanel() {
     }
   };
 
-  const handleDrop = (e: DragEvent<HTMLElement>) => {
+  const handleDrop = async (e: DragEvent<HTMLElement>) => {
     e.preventDefault();
+    setIsDragOver(false);
+
+    const zynkRaw = e.dataTransfer.getData('application/x-zynk-entry');
+    if (zynkRaw) {
+      try {
+        const entry = JSON.parse(zynkRaw) as { path: string; name: string; isDir: boolean };
+        if (entry.isDir) {
+          const prefixSlash = `${entry.path.replace(/\\/g, '/')}/`;
+          const inside = allProjectFiles
+            .filter((p) => p.replace(/\\/g, '/').startsWith(prefixSlash))
+            .slice(0, 5);
+          if (inside.length > 0) {
+            setAttachedPaths((prev) => Array.from(new Set([...prev, ...inside])).slice(0, 8));
+            pushToast('info', `${inside.length} archivo(s) de "${entry.name}" adjuntados a la IA`);
+          } else {
+            pushToast('info', `La carpeta "${entry.name}" no tiene archivos legibles`);
+          }
+        } else {
+          setAttachedPaths((prev) => Array.from(new Set([...prev, entry.path])).slice(0, 8));
+          pushToast('info', `Archivo adjuntado a la IA: ${entry.name}`);
+        }
+        return;
+      } catch {
+        // ignore invalid payload
+      }
+    }
+
     if (e.dataTransfer.files?.length > 0) {
-      void addImageFiles(e.dataTransfer.files);
+      const filesArr = Array.from(e.dataTransfer.files);
+      const imgFiles = filesArr.filter((f) => f.type.startsWith('image/'));
+      const textFiles = filesArr.filter((f) => !f.type.startsWith('image/') && f.size < 350_000);
+      if (imgFiles.length > 0) {
+        await addImageFiles(imgFiles);
+        pushToast('info', `${imgFiles.length} imagen(es) añadida(s) al prompt`);
+      }
+      if (textFiles.length > 0) {
+        const readTexts = await Promise.all(
+          textFiles.slice(0, 4).map(async (f) => ({ name: f.name, content: await f.text() }))
+        );
+        setAttachedInlineExtras((prev) => [...prev, ...readTexts].slice(0, 6));
+        pushToast('info', `${readTexts.length} archivo(s) externo(s) adjuntado(s)`);
+      }
     }
   };
 
@@ -129,7 +171,7 @@ export function AiAgentPanel() {
 
   const toggleAttachFile = (path: string) => {
     setAttachedPaths((prev) =>
-      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path].slice(0, 6)
+      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path].slice(0, 8)
     );
   };
 
@@ -146,13 +188,19 @@ export function AiAgentPanel() {
         .reverse()
         .find((e) => e.level === 'stderr' || e.level === 'fail')?.text ?? '';
 
-    const loadedExtras: { name: string; content: string }[] = [];
-    if (workspaceRoot) {
+    const loadedExtras: { name: string; content: string }[] = [...attachedInlineExtras];
+    if (workspaceRoot || attachedPaths.some((p) => p.startsWith('ssh://'))) {
       for (const path of attachedPaths) {
         try {
           const cached = workspaceFileContents[path];
-          const text = cached ?? (await readWorkspaceFile(workspaceRoot, path));
-          loadedExtras.push({ name: path.split(/[/\\]/).pop() ?? path, content: text });
+          const text =
+            cached ??
+            (workspaceRoot && !path.startsWith('ssh://')
+              ? await readWorkspaceFile(workspaceRoot, path)
+              : '');
+          if (text) {
+            loadedExtras.push({ name: path.split(/[/\\]/).pop() ?? path, content: text });
+          }
         } catch {
           // skip unreadable file
         }
@@ -171,6 +219,7 @@ export function AiAgentPanel() {
     ]);
     setPrompt('');
     setImages([]);
+    setAttachedInlineExtras([]);
     setBusy(true);
 
     const ctrl = new AbortController();
@@ -212,15 +261,30 @@ export function AiAgentPanel() {
 
   return (
     <aside
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={handleDrop}
-      className="relative flex shrink-0 flex-col border-l"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsDragOver(false);
+        }
+      }}
+      onDrop={(e) => void handleDrop(e)}
+      className={`relative flex shrink-0 flex-col border-l transition ${
+        isDragOver ? 'ring-2 ring-inset ring-indigo-500/70' : ''
+      }`}
       style={{
         width: `${aiPanelWidth}px`,
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-hairline)',
       }}
     >
+      {isDragOver && (
+        <div className="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-lg border-2 border-dashed border-indigo-400/70 bg-indigo-500/10 text-xs font-medium text-indigo-200 backdrop-blur-[1px]">
+          Soltar archivo o captura para adjuntar a la IA
+        </div>
+      )}
       <div
         onMouseDown={startResize}
         className="absolute -left-[2px] top-0 z-20 h-full w-1 cursor-col-resize transition hover:bg-indigo-500/60"

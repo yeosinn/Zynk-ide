@@ -1,6 +1,9 @@
 import type {
   CodeSnippetFile,
   DiscoveredSkill,
+  ExtensionEditorAction,
+  ExtensionLogEntry,
+  ExtensionStatusBadge,
   InstalledZynkExtension,
 } from '@zynkide/shared';
 import { registerMonacoTheme } from './monacoSetup';
@@ -31,6 +34,9 @@ export interface ExtensionHostActivationResult {
   contributedThemes: ZynkThemeDefinition[];
   contributedSnippets: CodeSnippetFile[];
   contributedSkills: DiscoveredSkill[];
+  statusBadges: ExtensionStatusBadge[];
+  editorActions: ExtensionEditorAction[];
+  logs: ExtensionLogEntry[];
 }
 
 function hasPermission(ext: InstalledZynkExtension, perm: string): boolean {
@@ -49,6 +55,19 @@ export function activateZynkExtensions(
   const contributedThemes: ZynkThemeDefinition[] = [];
   const contributedSnippets: CodeSnippetFile[] = [];
   const contributedSkills: DiscoveredSkill[] = [];
+  const statusBadges: ExtensionStatusBadge[] = [];
+  const editorActions: ExtensionEditorAction[] = [];
+  const logs: ExtensionLogEntry[] = [];
+
+  const pushLog = (extId: string, level: ExtensionLogEntry['level'], message: string) => {
+    logs.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      extId,
+      level,
+      message,
+      timestamp: new Date().toLocaleTimeString(),
+    });
+  };
 
   for (const ext of extensions) {
     if (disabledIds.includes(ext.manifest.id)) continue;
@@ -65,8 +84,8 @@ export function activateZynkExtensions(
         theme.id = `ext-${ext.manifest.id}-${cleanRel}`;
         registerMonacoTheme(theme);
         contributedThemes.push(theme);
-      } catch {
-        // ignore invalid theme file
+      } catch (err) {
+        pushLog(ext.manifest.id, 'warn', `Tema inválido (${cleanRel}): ${String(err)}`);
       }
     }
 
@@ -95,7 +114,7 @@ export function activateZynkExtensions(
       });
     }
 
-    // 4. Sandboxed JavaScript Extension Runtime (`zynk.*` API)
+    // 4. Sandboxed JavaScript Extension Runtime (`zynk.*` SDK v3)
     if (ext.mainCode && hasPermission(ext, 'commands:register')) {
       try {
         const sandboxApi = {
@@ -112,7 +131,14 @@ export function activateZynkExtensions(
                 extensionId: ext.manifest.id,
                 title: def.title || def.id,
                 shortcut: def.shortcut,
-                run: def.run,
+                run: () => {
+                  try {
+                    return def.run();
+                  } catch (err) {
+                    pushLog(ext.manifest.id, 'error', `Error ejecutando '${def.id}': ${String(err)}`);
+                    ctx.showToast('error', `Extensión ${ext.manifest.name}: ${String(err)}`);
+                  }
+                },
               });
             },
           },
@@ -156,36 +182,67 @@ export function activateZynkExtensions(
               return ctx.listFiles();
             },
           },
+          statusBar: {
+            setBadge: (def: { label: string; commandId?: string; tooltip?: string }) => {
+              if (!def?.label) return;
+              const existingIdx = statusBadges.findIndex((b) => b.extId === ext.manifest.id);
+              const badge: ExtensionStatusBadge = {
+                extId: ext.manifest.id,
+                label: def.label,
+                commandId: def.commandId ? `${ext.manifest.id}:${def.commandId}` : undefined,
+                tooltip: def.tooltip,
+              };
+              if (existingIdx >= 0) statusBadges[existingIdx] = badge;
+              else statusBadges.push(badge);
+            },
+          },
+          menus: {
+            registerEditorAction: (def: { commandId: string; title: string }) => {
+              if (!def?.commandId || !def?.title) return;
+              editorActions.push({
+                extId: ext.manifest.id,
+                commandId: `${ext.manifest.id}:${def.commandId}`,
+                title: def.title,
+              });
+            },
+          },
           ui: {
             showToast: (tone: 'info' | 'success' | 'error', msg: string) => {
               if (!hasPermission(ext, 'toast')) return;
               ctx.showToast(tone, msg);
             },
             showOutput: (title: string, text: string) => {
-              ctx.showOutput(title, text);
+              ctx.showOutput(title || ext.manifest.name, String(text ?? ''));
             },
           },
-          terminal: {
-            runTask: (cmd: string) => {
-              if (!hasPermission(ext, 'terminal:exec')) {
-                throw new Error(`La extensión ${ext.manifest.id} no tiene permiso terminal:exec`);
+          tasks: {
+            run: (cmd: string) => {
+              if (!hasPermission(ext, 'tasks:run')) {
+                throw new Error(`La extensión ${ext.manifest.id} no tiene permiso tasks:run`);
               }
               ctx.runTask(cmd);
             },
           },
+          console: {
+            log: (...args: unknown[]) => pushLog(ext.manifest.id, 'info', args.map(String).join(' ')),
+            warn: (...args: unknown[]) => pushLog(ext.manifest.id, 'warn', args.map(String).join(' ')),
+            error: (...args: unknown[]) => pushLog(ext.manifest.id, 'error', args.map(String).join(' ')),
+          },
         };
 
-        const normalizedSource = ext.mainCode
-          .replace(/export\s+function\s+activate\s*\(/g, 'function activate(')
-          .replace(/export\s+default\s+/g, 'const __extDefault = ');
+        const jsBody = ext.mainCode
+          .replace(/export\s+function\s+activate/g, 'function activate')
+          .replace(/export\s+default\s+activate\s*;?/g, '');
 
         const factory = new Function(
           'zynk',
-          `"use strict";\n${normalizedSource}\nif (typeof activate === 'function') activate(zynk);`
+          'console',
+          `"use strict";\n${jsBody}\nif (typeof activate === 'function') activate(zynk);`
         );
-        factory(sandboxApi);
+        factory(sandboxApi, sandboxApi.console);
+        pushLog(ext.manifest.id, 'info', `Activada v${ext.manifest.version}`);
       } catch (err) {
-        console.warn(`[ZynkExtHost] Error cargando ${ext.manifest.id}:`, err);
+        pushLog(ext.manifest.id, 'error', `Fallo de activación: ${String(err)}`);
       }
     }
   }
@@ -195,5 +252,8 @@ export function activateZynkExtensions(
     contributedThemes,
     contributedSnippets,
     contributedSkills,
+    statusBadges,
+    editorActions,
+    logs,
   };
 }

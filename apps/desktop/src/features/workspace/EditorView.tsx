@@ -1,9 +1,8 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent } from 'react';
 import type { LspSymbolInfo, WorkspaceTreeEntry } from '@zynkide/shared';
 import {
-  ArrowDownToLine,
   ArrowLeft,
-  ArrowUpFromLine,
+  ArrowLeftRight,
   BookOpen,
   ChevronDown,
   ChevronRight,
@@ -14,18 +13,16 @@ import {
   FileSearch,
   FolderOpen,
   FolderPlus,
-  GitBranch,
-  GitCommitHorizontal,
   GitFork,
   Globe,
   ListTree,
-  Minus,
   PanelLeft,
   PanelRight,
   Play,
   Plus,
   RefreshCw,
   Search,
+  Server,
   Sparkles,
   Square,
   Terminal,
@@ -43,8 +40,10 @@ import { ZynkDiffViewer, ZynkMonacoEditor } from '../../components/ZynkMonacoEdi
 import { NewProjectModal } from '../../components/NewProjectModal';
 import { TerminalDrawer } from '../runner/TerminalDrawer';
 import { AiAgentPanel } from '../agent/AiAgentPanel';
+import { GitSourceControlPanel } from './GitSourceControlPanel';
 import { HttpClientBanner } from './HttpClientBanner';
 import { LivePreviewPane } from './LivePreviewPane';
+import { SshExplorerSection } from './SshExplorerSection';
 import { TimeMachineModal } from './TimeMachineModal';
 
 function relPathFromAbs(rootPath: string, targetPath: string): string {
@@ -85,12 +84,46 @@ function TreeItem({
   depth: number;
   cb: TreeRowCallbacks;
 }) {
-  const { workspaceActiveFile, openWorkspaceFile, openInSplit, deleteWorkspaceItem, pushToast } =
-    useZynkStore();
+  const {
+    workspaceActiveFile,
+    openWorkspaceFile,
+    openInSplit,
+    moveWorkspaceItem,
+    deleteWorkspaceItem,
+    pushToast,
+  } = useZynkStore();
   const [expanded, setExpanded] = useState(depth < 1);
+  const [dropOver, setDropOver] = useState(false);
   const relPath = relPathFromAbs(cb.workspaceRoot, entry.path);
   const isCreatingHere = entry.isDir && cb.createTarget?.dirPath === entry.path;
   const isRenaming = cb.renamingPath === entry.path;
+
+  const handleDragStart = (e: DragEvent<HTMLElement>) => {
+    e.stopPropagation();
+    e.dataTransfer.setData(
+      'application/x-zynk-entry',
+      JSON.stringify({ path: entry.path, name: entry.name, isDir: entry.isDir })
+    );
+    e.dataTransfer.effectAllowed = 'copyMove';
+  };
+
+  const handleFolderDrop = async (e: DragEvent<HTMLElement>) => {
+    if (!entry.isDir) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDropOver(false);
+    const raw = e.dataTransfer.getData('application/x-zynk-entry');
+    if (!raw) return;
+    try {
+      const payload = JSON.parse(raw) as { path: string };
+      if (payload.path && payload.path !== entry.path && !payload.path.startsWith('ssh://')) {
+        await moveWorkspaceItem(payload.path, entry.path);
+        setExpanded(true);
+      }
+    } catch {
+      // ignore invalid drag
+    }
+  };
 
   const handleContext = (e: MouseEvent) => {
     e.preventDefault();
@@ -203,8 +236,21 @@ function TreeItem({
     return (
       <div>
         <div
+          draggable
+          onDragStart={handleDragStart}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('application/x-zynk-entry')) {
+              e.preventDefault();
+              e.stopPropagation();
+              setDropOver(true);
+            }
+          }}
+          onDragLeave={() => setDropOver(false)}
+          onDrop={(e) => void handleFolderDrop(e)}
           onContextMenu={handleContext}
-          className="group flex items-center pr-1 hover:bg-white/[0.04]"
+          className={`group flex items-center pr-1 transition ${
+            dropOver ? 'bg-indigo-500/20 ring-1 ring-inset ring-indigo-400/70' : 'hover:bg-white/[0.04]'
+          }`}
         >
           <button
             onClick={() => setExpanded((v) => !v)}
@@ -284,17 +330,27 @@ function TreeItem({
 
   return (
     <div
+      draggable
+      onDragStart={handleDragStart}
       onContextMenu={handleContext}
       className={`group flex items-center pr-1 transition ${
         active ? 'bg-indigo-500/15' : 'hover:bg-white/[0.04]'
       }`}
     >
       <button
-        onClick={() => void openWorkspaceFile(entry.path)}
+        onClick={(e) => {
+          if (e.ctrlKey || e.altKey) {
+            void openInSplit(entry.path);
+          } else {
+            void openWorkspaceFile(entry.path);
+          }
+        }}
+        onDoubleClick={() => void openWorkspaceFile(entry.path, { pin: true })}
         style={{ paddingLeft: `${20 + depth * 12}px` }}
         className={`flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-xs ${
           active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
         }`}
+        title="Clic para abrir · Doble clic fijar · Arrastra para mover o enviar a la IA"
       >
         <FileIcon name={entry.name} />
         <span className="truncate">{entry.name}</span>
@@ -325,23 +381,26 @@ export function EditorView({
   const {
     ideSidebarTab,
     leftPanelOpen,
+    sidebarWidth,
+    editorSplitPercent,
+    ideSettings,
     workspaceRoot,
     recentWorkspaces,
     workspaceTree,
     workspaceOpenFiles,
     workspaceActiveFile,
+    workspacePreviewFile,
     workspaceSplitFile,
+    workspaceSplitOpenFiles,
+    focusedEditorGroup,
     workspaceFileContents,
     workspaceSavedContents,
     workspaceScripts,
     searchQuery,
     searchCaseSensitive,
     searchResults,
-    gitSummary,
-    gitBranches,
     gitDiffPreview,
-    gitIdentity,
-    githubUser,
+    sshConnected,
     processRunning,
     editorRightOpen,
     pureCodeMode,
@@ -351,14 +410,18 @@ export function EditorView({
     currentUser,
     lspServers,
     setIdeSidebarTab,
+    setSidebarWidth,
+    setEditorSplitPercent,
+    setFocusedEditorGroup,
+    updateIdeSettings,
     toggleLeftPanel,
     setView,
     setQuickOpenOpen,
     setGitCloneOpen,
     setTimeMachineOpen,
     setLivePreviewOpen,
+    openLivePreviewForFile,
     setWorkspaceCollabRoomId,
-    setSettingsOpen,
     openLocalFolder,
     openDemoWorkspace,
     closeWorkspace,
@@ -366,21 +429,22 @@ export function EditorView({
     refreshWorkspaceTree,
     createWorkspaceItem,
     renameWorkspaceItem,
+    moveWorkspaceItem,
+    openWorkspaceFile,
     setWorkspaceActiveFile,
     setWorkspaceSplitFile,
     closeWorkspaceTab,
+    closeSplitTab,
+    pinWorkspaceTab,
+    reorderWorkspaceTab,
+    moveTabToGroup,
+    swapEditorGroups,
     openInSplit,
     updateWorkspaceFileContent,
     runWorkspaceSearch,
     openSearchMatch,
-    openGitDiff,
     closeGitDiff,
-    pullWorkspaceGit,
-    pushWorkspaceGit,
-    checkoutGitBranch,
-    stageWorkspaceFile,
     toggleLongRunningProcess,
-    commitWorkspaceGit,
     toggleEditorRightPanel,
     toggleConsole,
     setConsoleTab,
@@ -388,6 +452,11 @@ export function EditorView({
     pushToast,
   } = useZynkStore();
 
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const [sidebarPxHeight, setSidebarPxHeight] = useState(560);
+  const [sshViewBypass, setSshViewBypass] = useState(false);
+  const [editorDropSide, setEditorDropSide] = useState<'left' | 'right' | null>(null);
   const [createTarget, setCreateTarget] = useState<{
     dirPath: string;
     relPrefix: string;
@@ -397,14 +466,22 @@ export function EditorView({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [commitMsg, setCommitMsg] = useState('chore: update from ZynkIDE');
-  const [newBranchName, setNewBranchName] = useState('');
-  const [branchCreatorOpen, setBranchCreatorOpen] = useState(false);
   const [collabSession, setCollabSession] = useState<YjsCollabSession | null>(null);
   const [joinRoomInput, setJoinRoomInput] = useState('');
   const [liveSharePopover, setLiveSharePopover] = useState(false);
   const [symbolsOpen, setSymbolsOpen] = useState(false);
   const [symbols, setSymbols] = useState<LspSymbolInfo[]>([]);
+
+  useEffect(() => {
+    const el = sidebarRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.contentRect.height;
+      if (h && h > 100) setSidebarPxHeight(h);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [workspaceRoot, sshViewBypass, sshConnected, leftPanelOpen]);
 
   const activeCode = workspaceActiveFile ? (workspaceFileContents[workspaceActiveFile] ?? '') : '';
 
@@ -487,7 +564,7 @@ export function EditorView({
     }
   };
 
-  if (!workspaceRoot) {
+  if (!workspaceRoot && !sshViewBypass && !sshConnected && workspaceOpenFiles.length === 0) {
     return (
       <>
         <div className="flex h-full overflow-y-auto px-8 py-12">
@@ -553,6 +630,23 @@ export function EditorView({
                 <Plus className="h-3.5 w-3.5" />
                 <span>Nueva plantilla...</span>
               </button>
+
+              {isTauriEnvironment() && (
+                <button
+                  onClick={() => {
+                    setSshViewBypass(true);
+                    setIdeSidebarTab('explorer');
+                  }}
+                  className="flex items-center gap-2 rounded-md border px-4 py-2 text-xs text-emerald-300 transition hover:border-emerald-500/40"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  <Server className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Conectar por SSH...</span>
+                </button>
+              )}
             </div>
 
             {/* Recent Workspaces */}
@@ -631,13 +725,17 @@ export function EditorView({
     );
   }
 
-  const folderName =
-    workspaceRoot === 'virtual://zynk-starter'
+  const folderName = !workspaceRoot
+    ? 'Sin carpeta local'
+    : workspaceRoot === 'virtual://zynk-starter'
       ? 'zynk-starter (demo)'
       : workspaceRoot.startsWith('virtual://')
         ? workspaceRoot.slice('virtual://'.length)
         : workspaceRoot.split(/[/\\]/).pop() ?? workspaceRoot;
   const isHttpFile = Boolean(workspaceActiveFile?.toLowerCase().endsWith('.http'));
+  const isPreviewableActive = Boolean(
+    workspaceActiveFile && /\.(html|htm|svg|md)$/i.test(workspaceActiveFile)
+  );
   const splitCode = workspaceSplitFile ? (workspaceFileContents[workspaceSplitFile] ?? '') : '';
 
   // Keep Diff viewer live-synced with current workspace buffer
@@ -647,7 +745,7 @@ export function EditorView({
     : '';
 
   const treeCallbacks: TreeRowCallbacks = {
-    workspaceRoot,
+    workspaceRoot: workspaceRoot ?? '',
     createTarget,
     newItemName,
     setNewItemName,
@@ -672,19 +770,59 @@ export function EditorView({
     },
   };
 
+  const handleSidebarResize = (startEvt: MouseEvent) => {
+    startEvt.preventDefault();
+    const startX = startEvt.clientX;
+    const initialW = sidebarWidth;
+    const onMove = (moveEvt: globalThis.MouseEvent) => {
+      setSidebarWidth(initialW + (moveEvt.clientX - startX));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleEditorSplitResize = (startEvt: MouseEvent, containerEl: HTMLElement | null) => {
+    startEvt.preventDefault();
+    const startX = startEvt.clientX;
+    const initialPct = editorSplitPercent;
+    const width = containerEl?.clientWidth || 900;
+    const onMove = (moveEvt: globalThis.MouseEvent) => {
+      const deltaPct = ((moveEvt.clientX - startX) / width) * 100;
+      setEditorSplitPercent(initialPct + deltaPct);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
   return (
     <>
       <div className="flex h-full min-h-0 flex-1 overflow-hidden">
-        {/* Left IDE Sidebar: Explorer / Search / Git */}
+        {/* Left IDE Sidebar: Explorer + SSH / Search / Git */}
         {leftPanelOpen && (
           <aside
-            className="flex w-64 shrink-0 flex-col justify-between border-r"
+            ref={sidebarRef}
+            className="relative flex shrink-0 flex-col justify-between border-r"
             style={{
+              width: `${sidebarWidth}px`,
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-hairline)',
             }}
           >
-            <div className="flex min-h-0 flex-1 flex-col">
+            {/* Right Edge Draggable Splitter for Left Sidebar */}
+            <div
+              onMouseDown={handleSidebarResize}
+              className="absolute -right-[2px] top-0 z-20 h-full w-1 cursor-col-resize bg-transparent transition hover:bg-indigo-500/60"
+              title="Arrastrar para redimensionar barra lateral"
+            />
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <div
                 className="flex h-9 shrink-0 items-center justify-between border-b px-2 text-[11px]"
                 style={{ borderColor: 'var(--border-hairline)' }}
@@ -710,9 +848,12 @@ export function EditorView({
                 </div>
 
                 <button
-                  onClick={closeWorkspace}
+                  onClick={() => {
+                    setSshViewBypass(false);
+                    closeWorkspace();
+                  }}
                   className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  title="Cerrar proyecto"
+                  title="Volver a pantalla de bienvenida"
                 >
                   <ArrowLeft className="h-3 w-3" />
                 </button>
@@ -787,8 +928,27 @@ export function EditorView({
                   )}
 
                   <div
+                    onDragOver={(e) => {
+                      if (workspaceRoot && e.dataTransfer.types.includes('application/x-zynk-entry')) {
+                        e.preventDefault();
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!workspaceRoot) return;
+                      const raw = e.dataTransfer.getData('application/x-zynk-entry');
+                      if (!raw) return;
+                      e.preventDefault();
+                      try {
+                        const p = JSON.parse(raw) as { path: string };
+                        if (p.path && !p.path.startsWith('ssh://')) {
+                          void moveWorkspaceItem(p.path, '');
+                        }
+                      } catch {
+                        // ignore
+                      }
+                    }}
                     onContextMenu={(e) => {
-                      if (e.target === e.currentTarget) {
+                      if (workspaceRoot && e.target === e.currentTarget) {
                         e.preventDefault();
                         onOpenContextMenu?.(e.clientX, e.clientY, [
                           {
@@ -812,16 +972,30 @@ export function EditorView({
                         ]);
                       }
                     }}
-                    className="flex-1 overflow-y-auto py-1.5"
+                    className="min-h-0 flex-1 overflow-y-auto py-1.5"
                   >
-                    {workspaceTree.map((entry) => (
-                      <TreeItem key={entry.path} entry={entry} depth={0} cb={treeCallbacks} />
-                    ))}
+                    {!workspaceRoot ? (
+                      <div className="space-y-2 p-3 text-[11px] text-[var(--text-muted)]">
+                        <div>No hay carpeta local abierta.</div>
+                        {isTauriEnvironment() && (
+                          <button
+                            onClick={() => void openLocalFolder()}
+                            className="rounded border border-[var(--border-hairline)] px-2.5 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          >
+                            Abrir carpeta local...
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      workspaceTree.map((entry) => (
+                        <TreeItem key={entry.path} entry={entry} depth={0} cb={treeCallbacks} />
+                      ))
+                    )}
                   </div>
 
                   {workspaceScripts.length > 0 && (
                     <div
-                      className="border-t px-2.5 py-2"
+                      className="shrink-0 border-t px-2.5 py-2"
                       style={{ borderColor: 'var(--border-hairline)' }}
                     >
                       <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -842,6 +1016,9 @@ export function EditorView({
                       </div>
                     </div>
                   )}
+
+                  {/* Remote SSH Explorer Section Docked Below Divider */}
+                  <SshExplorerSection containerHeightPx={sidebarPxHeight} />
                 </>
               )}
 
@@ -904,170 +1081,7 @@ export function EditorView({
               )}
 
               {/* GIT TAB */}
-              {ideSidebarTab === 'git' && (
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <div className="space-y-2.5 border-b p-3 text-xs" style={{ borderColor: 'var(--border-hairline)' }}>
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="flex min-w-0 items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                        <GitBranch className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-                        {gitBranches && gitBranches.branches.length > 0 ? (
-                          <select
-                            value={gitBranches.current}
-                            onChange={(e) => void checkoutGitBranch(e.target.value, false)}
-                            className="max-w-[105px] truncate bg-transparent font-mono text-[11px] outline-none"
-                          >
-                            {gitBranches.branches.map((b) => (
-                              <option key={b} value={b} className="bg-[#0e1015] text-[#f3f4f6]">
-                                {b}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="truncate">{gitSummary?.isRepo ? gitSummary.branch : 'Sin Git'}</span>
-                        )}
-                      </span>
-
-                      <div className="flex items-center gap-0.5 text-[var(--text-muted)]">
-                        <button
-                          onClick={() => setBranchCreatorOpen((v) => !v)}
-                          className="rounded p-1 hover:text-[var(--text-primary)]"
-                          title="Nueva rama"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={() => void pullWorkspaceGit()}
-                          className="rounded p-1 hover:text-[var(--text-primary)]"
-                          title="Git Pull"
-                        >
-                          <ArrowDownToLine className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={() => void pushWorkspaceGit()}
-                          className="rounded p-1 hover:text-[var(--text-primary)]"
-                          title="Git Push"
-                        >
-                          <ArrowUpFromLine className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={() => setGitCloneOpen(true)}
-                          className="rounded p-1 hover:text-[var(--text-primary)]"
-                          title="Clonar repo GitHub"
-                        >
-                          <GitFork className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {(!gitIdentity.name || !githubUser) && (
-                      <button
-                        onClick={() => setSettingsOpen(true)}
-                        className="flex w-full items-center justify-between rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-1 text-[10.5px] text-indigo-300 hover:bg-indigo-500/15"
-                      >
-                        <span>
-                          {githubUser
-                            ? `GitHub: @${githubUser.login} (falta email Git)`
-                            : 'Conectar GitHub / Identidad Git'}
-                        </span>
-                        <span>Configurar</span>
-                      </button>
-                    )}
-
-                    {githubUser && gitIdentity.name && (
-                      <div className="flex items-center justify-between font-mono text-[10px] text-[var(--text-muted)]">
-                        <span className="truncate">GitHub: @{githubUser.login}</span>
-                        <span className="text-emerald-400">Listo</span>
-                      </div>
-                    )}
-
-                    {branchCreatorOpen && (
-                      <div className="flex gap-1">
-                        <input
-                          value={newBranchName}
-                          onChange={(e) => setNewBranchName(e.target.value)}
-                          placeholder="feat/nueva-rama"
-                          className="min-w-0 flex-1 rounded border px-2 py-1 font-mono text-[11px] outline-none"
-                          style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                        />
-                        <button
-                          onClick={() => {
-                            if (newBranchName.trim()) {
-                              void checkoutGitBranch(newBranchName.trim(), true);
-                              setNewBranchName('');
-                              setBranchCreatorOpen(false);
-                            }
-                          }}
-                          className="rounded bg-indigo-600 px-2 py-1 text-[10.5px] text-white"
-                        >
-                          Crear
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="flex gap-1.5">
-                      <input
-                        value={commitMsg}
-                        onChange={(e) => setCommitMsg(e.target.value)}
-                        placeholder="Mensaje del commit..."
-                        className="min-w-0 flex-1 rounded border px-2 py-1 text-[11px] outline-none"
-                        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                      />
-                      <button
-                        onClick={() => void commitWorkspaceGit(commitMsg || 'chore: commit from ZynkIDE')}
-                        className="flex shrink-0 items-center gap-1 rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
-                      >
-                        <GitCommitHorizontal className="h-3 w-3" />
-                        Commit
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto p-2 text-xs">
-                    {!gitSummary?.summaryLines.length ? (
-                      <div className="p-2 text-[11px] text-[var(--text-muted)]">
-                        Sin cambios pendientes respecto al último commit.
-                      </div>
-                    ) : (
-                      <div className="space-y-1">
-                        <div className="px-1.5 pb-1 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                          Cambios ({gitSummary.changedFiles}) · clic para Diff
-                        </div>
-                        {gitSummary.summaryLines.map((line) => {
-                          const rawStatus = line.slice(0, 2);
-                          const status = rawStatus.trim() || 'M';
-                          const relPath = line.slice(3).trim();
-                          const isStaged = rawStatus[0] !== ' ' && rawStatus[0] !== '?';
-                          const activeDiff = gitDiffPreview?.filePath === relPath.replace(/\\/g, '/');
-                          return (
-                            <div
-                              key={line}
-                              className={`group flex items-center justify-between gap-1 rounded px-2 py-1 text-left font-mono text-[11px] transition ${
-                                activeDiff ? 'bg-indigo-500/15' : 'hover:bg-white/[0.05]'
-                              }`}
-                            >
-                              <button
-                                onClick={() => void openGitDiff(relPath)}
-                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                              >
-                                <FileIcon name={relPath.split('/').pop() ?? relPath} />
-                                <span className="truncate text-[var(--text-secondary)]">{relPath}</span>
-                              </button>
-                              <button
-                                onClick={() => void stageWorkspaceFile(relPath, !isStaged)}
-                                className="rounded p-0.5 text-[var(--text-muted)] opacity-0 hover:text-[var(--text-primary)] group-hover:opacity-100"
-                                title={isStaged ? 'Unstage' : 'Stage'}
-                              >
-                                {isStaged ? <Minus className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                              </button>
-                              <span className="shrink-0 text-amber-400">{status}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+              {ideSidebarTab === 'git' && <GitSourceControlPanel />}
             </div>
 
             {workspaceActiveFile && (
@@ -1115,24 +1129,78 @@ export function EditorView({
                 <PanelLeft className="h-3.5 w-3.5" />
               </button>
 
-              {workspaceOpenFiles.map((filePath) => {
+              {workspaceOpenFiles.map((filePath, idx) => {
                 const name = filePath.split(/[/\\]/).pop() ?? filePath;
                 const active = filePath === workspaceActiveFile && !gitDiffPreview;
                 const dirty = workspaceFileContents[filePath] !== workspaceSavedContents[filePath];
+                const isPreview = workspacePreviewFile === filePath && !dirty;
+                const isSsh = filePath.startsWith('ssh://');
                 return (
                   <div
                     key={filePath}
-                    onClick={() => setWorkspaceActiveFile(filePath)}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(
+                        'application/x-zynk-tab',
+                        JSON.stringify({ index: idx, filePath, fromGroup: 'left' })
+                      );
+                      e.dataTransfer.effectAllowed = 'move';
+                    }}
+                    onDragOver={(e) => {
+                      if (e.dataTransfer.types.includes('application/x-zynk-tab')) {
+                        e.preventDefault();
+                      }
+                    }}
+                    onDrop={(e) => {
+                      const raw = e.dataTransfer.getData('application/x-zynk-tab');
+                      if (!raw) return;
+                      e.preventDefault();
+                      try {
+                        const data = JSON.parse(raw) as {
+                          index: number;
+                          filePath: string;
+                          fromGroup: 'left' | 'right';
+                        };
+                        if (data.fromGroup === 'left') {
+                          reorderWorkspaceTab(data.index, idx);
+                        } else {
+                          void moveTabToGroup(data.filePath, 'left');
+                        }
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    onClick={() => {
+                      setWorkspaceActiveFile(filePath);
+                      setFocusedEditorGroup('left');
+                    }}
+                    onDoubleClick={() => pinWorkspaceTab(filePath)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
                       onOpenContextMenu?.(e.clientX, e.clientY, [
                         {
                           id: 'tab-split',
-                          label: 'Abrir al lado (Split)',
+                          label: 'Abrir a la derecha (Split)',
                           icon: CONTEXT_ICONS.Columns2,
                           onClick: () => void openInSplit(filePath),
                         },
+                        {
+                          id: 'tab-move-right',
+                          label: 'Mover a panel derecho',
+                          icon: CONTEXT_ICONS.Columns2,
+                          onClick: () => void moveTabToGroup(filePath, 'right'),
+                        },
+                        ...(isPreview
+                          ? [
+                              {
+                                id: 'tab-pin',
+                                label: 'Fijar pestaña',
+                                icon: CONTEXT_ICONS.Copy,
+                                onClick: () => pinWorkspaceTab(filePath),
+                              },
+                            ]
+                          : []),
                         {
                           id: 'tab-close',
                           label: 'Cerrar pestaña',
@@ -1143,12 +1211,18 @@ export function EditorView({
                     }}
                     className={`group flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 font-mono text-[11.5px] transition ${
                       active
-                        ? 'bg-white/[0.07] text-[var(--text-primary)]'
+                        ? 'bg-white/[0.08] text-[var(--text-primary)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                     }`}
+                    title={isPreview ? 'Pestaña de vista previa (doble clic para fijar)' : filePath}
                   >
                     <FileIcon name={name} />
-                    <span>{name}</span>
+                    <span className={isPreview ? 'italic' : ''}>{name}</span>
+                    {isSsh && (
+                      <span className="rounded bg-emerald-500/20 px-1 text-[9px] text-emerald-300">
+                        SSH
+                      </span>
+                    )}
                     {dirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
                     <button
                       onClick={(e) => {
@@ -1174,6 +1248,35 @@ export function EditorView({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              <button
+                onClick={() =>
+                  updateIdeSettings({
+                    defaultFileOpenTarget:
+                      ideSettings.defaultFileOpenTarget === 'splitRight' ? 'active' : 'splitRight',
+                  })
+                }
+                className={`hidden items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition sm:flex ${
+                  ideSettings.defaultFileOpenTarget === 'splitRight'
+                    ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300'
+                    : 'border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+                title="Cambiar si al hacer clic en un archivo se abre encima o a la derecha (Split)"
+              >
+                <Columns2 className="h-2.5 w-2.5" />
+                {ideSettings.defaultFileOpenTarget === 'splitRight' ? 'Clic -> Derecha' : 'Clic -> Encima'}
+              </button>
+
+              {isPreviewableActive && (
+                <button
+                  onClick={() => void openLivePreviewForFile(workspaceActiveFile)}
+                  className="flex items-center gap-1 rounded bg-emerald-600/20 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 transition hover:bg-emerald-600/30"
+                  title="Probar este archivo HTML/Markdown/SVG en vivo"
+                >
+                  <Globe className="h-3 w-3" />
+                  Probar HTML
+                </button>
+              )}
+
               {workspaceActiveFile && (
                 <>
                   <button
@@ -1207,11 +1310,14 @@ export function EditorView({
               )}
 
               <button
-                onClick={() => setLivePreviewOpen(!livePreviewOpen)}
+                onClick={() => {
+                  if (livePreviewOpen) setLivePreviewOpen(false);
+                  else void openLivePreviewForFile(workspaceActiveFile);
+                }}
                 className={`rounded p-1 transition hover:text-[var(--text-primary)] ${
                   livePreviewOpen ? 'text-emerald-400' : 'text-[var(--text-muted)]'
                 }`}
-                title="Live Browser Preview (localhost / HTML)"
+                title="Live Browser Preview (HTML / CSS / JS / localhost)"
               >
                 <Globe className="h-3.5 w-3.5" />
               </button>
@@ -1355,8 +1461,79 @@ export function EditorView({
 
           {!gitDiffPreview && workspaceActiveFile && isHttpFile && <HttpClientBanner content={activeCode} />}
 
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            <div className="min-w-0 flex-1 overflow-hidden">
+          <div
+            ref={splitContainerRef}
+            onDragOver={(e) => {
+              if (
+                e.dataTransfer.types.includes('application/x-zynk-entry') ||
+                e.dataTransfer.types.includes('application/x-zynk-tab')
+              ) {
+                e.preventDefault();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const relX = e.clientX - rect.left;
+                setEditorDropSide(relX > rect.width * 0.58 ? 'right' : 'left');
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setEditorDropSide(null);
+              }
+            }}
+            onDrop={(e) => {
+              const side = editorDropSide ?? 'left';
+              setEditorDropSide(null);
+              const rawEntry = e.dataTransfer.getData('application/x-zynk-entry');
+              if (rawEntry) {
+                e.preventDefault();
+                try {
+                  const payload = JSON.parse(rawEntry) as { path: string; isDir: boolean };
+                  if (!payload.isDir) {
+                    void openWorkspaceFile(payload.path, {
+                      target: side === 'right' ? 'right' : 'left',
+                      pin: true,
+                    });
+                  }
+                } catch {
+                  // ignore
+                }
+                return;
+              }
+              const rawTab = e.dataTransfer.getData('application/x-zynk-tab');
+              if (rawTab) {
+                e.preventDefault();
+                try {
+                  const tabData = JSON.parse(rawTab) as { filePath: string };
+                  void moveTabToGroup(tabData.filePath, side === 'right' ? 'right' : 'left');
+                } catch {
+                  // ignore
+                }
+              }
+            }}
+            className="relative flex min-h-0 flex-1 overflow-hidden"
+          >
+            {editorDropSide && (
+              <div
+                className={`pointer-events-none absolute top-2 bottom-2 z-30 flex items-center justify-center rounded-lg border-2 border-dashed border-indigo-400/70 bg-indigo-500/15 text-xs font-medium text-indigo-200 backdrop-blur-[1px] ${
+                  editorDropSide === 'right' ? 'right-2 w-[46%]' : 'left-2 w-[46%]'
+                }`}
+              >
+                {editorDropSide === 'right'
+                  ? 'Soltar para abrir a la derecha (Split)'
+                  : 'Soltar para abrir en este panel'}
+              </div>
+            )}
+
+            <div
+              onMouseDown={() => setFocusedEditorGroup('left')}
+              style={{
+                width: workspaceSplitFile ? `${editorSplitPercent}%` : '100%',
+              }}
+              className={`min-w-0 shrink-0 overflow-hidden ${
+                workspaceSplitFile && focusedEditorGroup === 'left'
+                  ? 'ring-1 ring-inset ring-indigo-500/35'
+                  : ''
+              }`}
+            >
               {gitDiffPreview ? (
                 <ZynkDiffViewer
                   filename={gitDiffPreview.filePath}
@@ -1369,11 +1546,12 @@ export function EditorView({
                   workspaceRoot={workspaceRoot}
                   value={activeCode}
                   yjsSession={collabSession}
-                  onChange={(val) => updateWorkspaceFileContent(val)}
+                  onFocusPane={() => setFocusedEditorGroup('left')}
+                  onChange={(val) => updateWorkspaceFileContent(val, workspaceActiveFile)}
                 />
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
-                  <span>Selecciona un archivo del explorador o pulsa Ctrl+P.</span>
+                  <span>Selecciona un archivo del explorador local/SSH o pulsa Ctrl+P.</span>
                   <button
                     onClick={toggleConsole}
                     className="text-[11px] text-indigo-400 hover:underline"
@@ -1385,34 +1563,95 @@ export function EditorView({
             </div>
 
             {workspaceSplitFile && (
-              <div
-                className="flex min-w-0 flex-1 flex-col border-l"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
+              <>
                 <div
-                  className="flex h-7 shrink-0 items-center justify-between border-b px-2.5 font-mono text-[11px]"
-                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+                  onMouseDown={(e) => handleEditorSplitResize(e, splitContainerRef.current)}
+                  className="w-1 shrink-0 cursor-col-resize bg-white/[0.04] transition hover:bg-indigo-500/70"
+                  title="Arrastrar para redimensionar Split View"
+                />
+                <div
+                  onMouseDown={() => setFocusedEditorGroup('right')}
+                  className={`flex min-w-0 flex-1 flex-col overflow-hidden ${
+                    focusedEditorGroup === 'right' ? 'ring-1 ring-inset ring-indigo-500/45' : ''
+                  }`}
                 >
-                  <span className="flex items-center gap-1.5 truncate text-[var(--text-secondary)]">
-                    <FileIcon name={workspaceSplitFile.split(/[/\\]/).pop() ?? workspaceSplitFile} />
-                    {workspaceSplitFile.split(/[/\\]/).pop()} (Split)
-                  </span>
-                  <button
-                    onClick={() => setWorkspaceSplitFile(null)}
-                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  <div
+                    className="flex h-8 shrink-0 items-center justify-between border-b px-2 font-mono text-[11px]"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
                   >
-                    <X className="h-3 w-3" />
-                  </button>
+                    <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+                      {(workspaceSplitOpenFiles.length > 0
+                        ? workspaceSplitOpenFiles
+                        : [workspaceSplitFile]
+                      ).map((sp) => {
+                        const sName = sp.split(/[/\\]/).pop() ?? sp;
+                        const sActive = sp === workspaceSplitFile;
+                        const sDirty = workspaceFileContents[sp] !== workspaceSavedContents[sp];
+                        return (
+                          <div
+                            key={sp}
+                            onClick={() => {
+                              setWorkspaceSplitFile(sp);
+                              setFocusedEditorGroup('right');
+                            }}
+                            className={`group flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 transition ${
+                              sActive
+                                ? 'bg-white/[0.08] text-[var(--text-primary)]'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            <FileIcon name={sName} />
+                            <span className="truncate">{sName}</span>
+                            {sDirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                closeSplitTab(sp);
+                              }}
+                              className="rounded opacity-0 hover:bg-white/10 group-hover:opacity-100"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1 text-[var(--text-muted)]">
+                      <button
+                        onClick={swapEditorGroups}
+                        className="rounded p-1 hover:text-[var(--text-primary)]"
+                        title="Intercambiar panel izquierdo y derecho"
+                      >
+                        <ArrowLeftRight className="h-3 w-3" />
+                      </button>
+                      <button
+                        onClick={() => void moveTabToGroup(workspaceSplitFile, 'left')}
+                        className="rounded px-1 text-[10px] hover:text-[var(--text-primary)]"
+                        title="Mover este archivo al panel izquierdo"
+                      >
+                        ←
+                      </button>
+                      <button
+                        onClick={() => setWorkspaceSplitFile(null)}
+                        className="rounded p-1 hover:text-[var(--text-primary)]"
+                        title="Cerrar grupo derecho"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-hidden">
+                    <ZynkMonacoEditor
+                      filename={workspaceSplitFile}
+                      workspaceRoot={workspaceRoot}
+                      value={splitCode}
+                      onFocusPane={() => setFocusedEditorGroup('right')}
+                      onChange={(val) => updateWorkspaceFileContent(val, workspaceSplitFile)}
+                    />
+                  </div>
                 </div>
-                <div className="min-h-0 flex-1 overflow-hidden">
-                  <ZynkMonacoEditor
-                    filename={workspaceSplitFile}
-                    workspaceRoot={workspaceRoot}
-                    value={splitCode}
-                    readOnly
-                  />
-                </div>
-              </div>
+              </>
             )}
           </div>
 

@@ -1,37 +1,74 @@
+<div align="center">
+
 # ZynkIDE
 
-IDE minimalista (**Desktop + Web + Social**) construido con **Tauri v2 + Rust + Monaco Editor + xterm.js + React 19 + TypeScript + Tailwind CSS**, junto a un backend **Fastify 5 + PostgreSQL 17 + WebSockets** desplegable en Docker + Cloudflare Tunnel.
+**IDE minimalista Open Source para programar, conectar servidores SSH, construir extensiones y aprender código real.**
 
-## Qué incluye
+[![Licencia MIT](https://img.shields.io/badge/Licencia-MIT-6366f1.svg)](./LICENSE)
+[![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2%20%2B%20Rust-f97316.svg)](https://tauri.app)
+[![TypeScript](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Monaco-3178c6.svg)](https://www.typescriptlang.org)
+[![Web IDE](https://img.shields.io/badge/Web%20Live-ide.zynkapp.es-10b981.svg)](https://ide.zynkapp.es)
 
-- **IDE Principal Minimalista:** Barra de título personalizada sin bordes nativos (`decorations: false`), pantalla Welcome con **Proyectos recientes**, proyecto demo TypeScript interactivo, paleta de comandos `Ctrl+K`, Modo Zen (`Ctrl+\`), 6 temas integrados + importador JSON de VS Code.
-- **Monaco IntelliSense Multi-Archivo + Snippets:** Web Workers locales empaquetados con Vite, autocompletado cruzado entre archivos `.ts`/`.tsx`/`.js`/`.json` y carga automática de **VS Code `.code-snippets`**.
-- **Terminal PTY Interactiva Real:** Pseudo-terminal nativo en Rust (`portable-pty`) conectado a `@xterm/xterm` (`PowerShell`/`bash`/`zsh`) sincronizado al tema activo + consola Web interactiva para el proyecto demo en `ide.zynkapp.es`.
-- **Explorador, Búsqueda Global & Git Visual:** Árbol de archivos con CRUD, búsqueda de texto con salto directo de línea/columna, panel Git con **Diff Viewer** vs `HEAD` y commits locales.
-- **Agente IA + Checkpoints + MCP `stdio`:** Proveedores configurables (**Ollama local**, **Gemini**, **Claude**, **OpenAI-compatible**), revisión por Diff con rollback seguro en `.zynk/checkpoints/`, escáner de **`SKILL.md` / `AGENTS.md`** e **Inspector en vivo de herramientas MCP (`tools/list` y `tools/call`)** en `.zynk/mcp.json`.
-- **Apartado Aprender (4 Tracks · 14 Misiones):** Sección integrada de rutas guiadas, *Predice la Salida*, *Bug Hunt*, *Audita a la IA*, diagrama **X-Ray Flow (`@xyflow/react`)**, notas SQLite locales y tests automáticos en runtime Node/Bun.
-- **Social y Colaboración en Vivo:** Registro/Login, amigos por `@username` o código `ZYNK-XXXX`, presencia en vivo por WebSocket (`/ws`), logros, snapshots compartidos y edición colaborativa en tiempo real con **Yjs** (`/collab/:roomId`).
+[Probar en Web (`ide.zynkapp.es`)](https://ide.zynkapp.es) · [Descargar Instalador Desktop](https://github.com/yeosinn/Zynk-ide/releases/latest) · [Contribuir](./CONTRIBUTING.md)
 
-## Estructura del Proyecto
+</div>
 
-- `apps/desktop/` — App principal Tauri v2 + Rust (`portable-pty`, `rusqlite`, cliente MCP `stdio`) + React + Monaco + xterm.js + Yjs.
-- `apps/server/` — API Fastify 5 + PostgreSQL 17 + WebSockets (`/ws` y `/collab/:roomId`).
-- `packages/shared/` — Contratos y tipos TypeScript compartidos.
-- `docs/` — [SUPER_MEGA_PLAN.md](./docs/SUPER_MEGA_PLAN.md).
+---
 
-## Arrancar en local
+## Características principales
+
+| Capacidad | Qué incluye |
+| :--- | :--- |
+| **Editor Dual Monaco** | Dos paneles editables paralelos (abrir **encima** o **a la derecha Split**), pestañas arrastrables/fijables, iconos por lenguaje, minimapa y menús flotantes estilizados. |
+| **Drag & Drop Nativo** | Arrastra archivos/carpetas dentro del Explorador, suelta archivos directamente sobre la mitad izquierda/derecha del Editor o sobre el panel del **Agente IA** para adjuntar contexto. |
+| **SSH Remoto Integrado** | Explorador **SSH Remoto** anclado debajo del árbol local con carpeta configurable, edición/guardado directo en tu VPS/servidor y Terminal PTY SSH interactiva. |
+| **Live HTML/CSS/JS Preview** | Servidor HTTP local embebido en Rust (Desktop) y bundler de recursos relativos en Web + vista responsive (Desktop / Tablet / Móvil), Markdown, SVG y consola capturada. |
+| **Agente IA Multimodal** | Soporta **Ollama local**, **Gemini**, **Claude** y **OpenAI-compatible**, pegado de capturas (`Ctrl+V`), múltiples archivos, Skills (`SKILL.md` / `AGENTS.md`), inspector **MCP (`stdio`)** y Modo Puro Código (`eye-off`). |
+| **GitHub Workbench** | Clona repos públicos/privados (PAT), crea y publica nuevos repos en GitHub en 1 clic, Stage/Unstage/Descartar, Diff Viewer en vivo, ramas y log de commits. |
+| **SDK Extensiones v3 + `.vsix`** | Marketplace abierto en Zynk Cloud, SDK JavaScript (`zynk.commands`, `zynk.editor`, `zynk.statusBar`, `zynk.menus`), consola de logs e importador directo de archivos `.vsix` de VS Code. |
+| **Auto-Guardado Estilo VS Code** | Ajustes categorizados (`Ctrl+,`) con `files.autoSave` (`afterDelay`, `onWindowChange`, `onFocusChange`, `off`), fuente, tabs, formato al guardar y preferencias de Terminal. |
+| **Apartado Aprender & Social** | Misiones interactivas con tests reales + diagrama **X-Ray Flow (`@xyflow/react`)**, notas SQLite locales, Live Share con **CRDT Yjs** y Feed de Snippets. |
+| **Auto-Updater Firmado** | Actualización automática nativa en Desktop mediante `tauri-plugin-updater` y firma Ed25519 desde GitHub Releases. |
+
+---
+
+## Arquitectura del Monorepo
+
+```text
+zynkide/
+├── apps/desktop/              # App Desktop Tauri v2 + Rust + React + Monaco + xterm.js
+│   ├── src/core/              # Store Zustand, Runner TS multi-archivo, Extension Host v3, VSIX, Bundler HTML
+│   ├── src/features/          # Editor dual + SSH Explorer, Live Preview, GitHub Panel, AI Agent, Learn, Social
+│   └── src-tauri/src/         # Rust: workspace CRUD, SSH/SFTP OpenSSH, HTTP preview server, PTY, SQLite, GitHub/Git, LSP, MCP
+├── apps/server/               # API Fastify 5 + PostgreSQL 17 + WebSockets (/ws & /collab Yjs)
+├── packages/shared/           # Contratos TypeScript compartidos
+└── .github/workflows/         # Release automático Windows/macOS/Linux con binarios NSIS/MSI firmados
+```
+
+---
+
+## Instalación y Desarrollo
+
+### Usar ya sin instalar
+Abre la versión web instantánea en **[https://ide.zynkapp.es](https://ide.zynkapp.es)** (con compilador/runner TypeScript multi-archivo en el navegador, temas, extensiones y Live Preview HTML).
+
+### Descargar Instalador Desktop
+Descarga el último instalador `.exe` (NSIS) o `.msi` desde **[GitHub Releases](https://github.com/yeosinn/Zynk-ide/releases/latest)**.
+
+### Compilar en local
 
 ```bash
+git clone https://github.com/yeosinn/Zynk-ide.git
+cd Zynk-ide
 npm install
-npm --workspace=apps/desktop run dev
+
+# Modo desarrollo web + Tauri Desktop (requiere Rust toolchain)
+npm run dev:desktop
+
+# Generar instalador Windows (.exe NSIS / .msi)
+npm run build:installer
 ```
 
-## Despliegue en VPS (Docker + Cloudflare Tunnel)
+## Licencia
 
-El `docker-compose.yml` raíz levanta PostgreSQL 17, la API y el cliente Web en loopback (`127.0.0.1:4242` Web / `127.0.0.1:4343` API):
-
-```bash
-cp .env.example .env
-# Configura POSTGRES_PASSWORD, JWT_SECRET, JWT_REFRESH_SECRET, CORS_ORIGIN y VITE_API_URL
-docker compose up -d --build
-```
+Distribuido bajo la **Licencia MIT**. Consulta [CONTRIBUTING.md](./CONTRIBUTING.md) para colaborar con Pull Requests o crear nuevas extensiones.
