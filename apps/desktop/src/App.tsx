@@ -4,10 +4,9 @@ import { useZynkStore } from './core/store';
 import { TitleBar } from './components/TitleBar';
 import { ActivityRail } from './components/ActivityRail';
 import { StatusBar } from './components/StatusBar';
-import { HomeView } from './features/home/HomeView';
-import { StudioView } from './features/workspace/StudioView';
 import { EditorView } from './features/workspace/EditorView';
 import { ExtensionsView } from './features/extensions/ExtensionsView';
+import { LearnView } from './features/learn/LearnView';
 import { SocialView } from './features/social/SocialView';
 import { CommandPalette } from './components/CommandPalette';
 import { SettingsModal } from './components/SettingsModal';
@@ -16,6 +15,7 @@ import { ToastStack } from './components/ToastStack';
 export function App() {
   const {
     view,
+    learnSubView,
     initRuntime,
     setCommandPaletteOpen,
     setSettingsOpen,
@@ -76,7 +76,7 @@ export function App() {
         e.preventDefault();
         void saveCurrentWorkspaceFile();
       } else if (e.key === 'Enter') {
-        if (view === 'studio') {
+        if (view === 'learn' && learnSubView === 'studio') {
           e.preventDefault();
           void runCurrentMissionCode();
         } else if (view === 'editor') {
@@ -90,6 +90,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     view,
+    learnSubView,
     setCommandPaletteOpen,
     setSettingsOpen,
     toggleConsole,
@@ -111,10 +112,9 @@ export function App() {
         <ActivityRail />
 
         <main className="min-w-0 flex-1 overflow-hidden">
-          {view === 'home' && <HomeView />}
-          {view === 'studio' && <StudioView />}
           {view === 'editor' && <EditorView />}
           {view === 'extensions' && <ExtensionsView />}
+          {view === 'learn' && <LearnView />}
           {view === 'social' && <SocialView />}
         </main>
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   Circle,
   GitBranch,
@@ -37,6 +38,7 @@ export function StudioView() {
     serverUrl,
     currentUser,
     openMission,
+    setLearnSubView,
     setActiveTab,
     closeTab,
     openAllMissionTabs,
@@ -89,13 +91,22 @@ export function StudioView() {
         >
           <div>
             <div
-              className="flex h-9 items-center justify-between border-b px-3"
+              className="flex h-9 items-center gap-2 border-b px-3"
               style={{ borderColor: 'var(--border-hairline)' }}
             >
+              <button
+                onClick={() => setLearnSubView('overview')}
+                className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                title="Volver a Rutas y Misiones"
+              >
+                <ArrowLeft className="h-3 w-3" />
+                Rutas
+              </button>
+              <span className="text-[var(--text-muted)]">|</span>
               <select
                 value={mission.id}
                 onChange={(e) => openMission(e.target.value)}
-                className="w-full cursor-pointer bg-transparent text-xs font-medium text-[var(--text-primary)] outline-none"
+                className="min-w-0 flex-1 cursor-pointer bg-transparent text-xs font-medium text-[var(--text-primary)] outline-none"
               >
                 {INITIAL_MISSIONS.map((m) => (
                   <option key={m.id} value={m.id} className="bg-[#0e1015] text-[#f3f4f6]">

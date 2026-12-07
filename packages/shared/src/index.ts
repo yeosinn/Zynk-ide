@@ -168,3 +168,40 @@ export interface WorkspaceExtensionsScan {
   rulesFiles: string[];
   mcpConfigRaw: string | null;
 }
+
+export interface WorkspaceSearchMatch {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+}
+
+export interface WorkspaceContextFile {
+  path: string;
+  content: string;
+}
+
+export interface CodeSnippetFile {
+  name: string;
+  path: string;
+  rawJson: string;
+}
+
+export interface RecentWorkspaceEntry {
+  path: string;
+  name: string;
+  lastOpenedAt: string;
+}
+
+export interface McpServerSummary {
+  name: string;
+  command: string;
+  args: string[];
+  sourceFile: string;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description?: string | null;
+  inputSchema?: unknown;
+}

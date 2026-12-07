@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
+  BookOpen,
+  Code2,
   Copy,
   FlaskConical,
   Minus,
@@ -7,6 +9,7 @@ import {
   Save,
   Search,
   Square,
+  Users,
   X,
 } from 'lucide-react';
 import { isTauriEnvironment } from '../core/bridge';
@@ -15,11 +18,14 @@ import { useZynkStore } from '../core/store';
 export function TitleBar() {
   const {
     view,
+    learnSubView,
     isRunning,
     workspaceRoot,
     workspaceActiveFile,
     workspaceFileContents,
     workspaceSavedContents,
+    setView,
+    setLearnSubView,
     setCommandPaletteOpen,
     runCurrentMissionCode,
     runCurrentMissionTests,
@@ -120,24 +126,74 @@ export function TitleBar() {
           </span>
         </div>
 
-        <span className="text-[var(--text-muted)]">/</span>
+        {/* Mode Pill Switcher: IDE principal vs Apartado Aprender & Social */}
+        <div
+          className="ml-1 hidden items-center gap-0.5 rounded-md border p-0.5 text-[11px] sm:flex"
+          style={{
+            backgroundColor: 'var(--bg-canvas)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <button
+            onClick={() => setView('editor')}
+            className={`flex items-center gap-1 rounded px-2 py-0.5 transition ${
+              view === 'editor' || view === 'extensions'
+                ? 'bg-white/[0.08] font-medium text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+            }`}
+          >
+            <Code2 className="h-3 w-3 text-indigo-400" />
+            IDE
+          </button>
+          <button
+            onClick={() => setView('learn')}
+            className={`flex items-center gap-1 rounded px-2 py-0.5 transition ${
+              view === 'learn'
+                ? 'bg-white/[0.08] font-medium text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+            }`}
+          >
+            <BookOpen className="h-3 w-3 text-emerald-400" />
+            Aprender
+          </button>
+          <button
+            onClick={() => setView('social')}
+            className={`flex items-center gap-1 rounded px-2 py-0.5 transition ${
+              view === 'social'
+                ? 'bg-white/[0.08] font-medium text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+            }`}
+          >
+            <Users className="h-3 w-3 text-sky-400" />
+            Social
+          </button>
+        </div>
 
-        <span className="truncate text-[11.5px] text-[var(--text-secondary)]">
-          {view === 'home' && 'Inicio'}
-          {view === 'extensions' && 'Temas & Skills'}
-          {view === 'social' && 'Amigos & Logros'}
-          {view === 'studio' && `Academia · ${mission.title}`}
+        <span className="truncate text-[11px] text-[var(--text-muted)]">
+          {view === 'extensions' && 'Temas, Skills & MCP'}
+          {view === 'social' && 'Comunidad & Collab'}
+          {view === 'learn' &&
+            (learnSubView === 'studio' ? (
+              <button
+                onClick={() => setLearnSubView('overview')}
+                className="hover:text-[var(--text-primary)]"
+              >
+                Aprender / {mission.title}
+              </button>
+            ) : (
+              'Rutas interactivas'
+            ))}
           {view === 'editor' &&
             (folderName
               ? `${folderName}${activeFileName ? ` / ${activeFileName}` : ''}`
-              : 'Editor Local')}
+              : 'Sin proyecto abierto')}
         </span>
       </div>
 
       {/* Center: Sleek Command Search Trigger */}
       <button
         onClick={() => setCommandPaletteOpen(true)}
-        className="hidden h-6 w-80 items-center justify-between rounded-md border px-2.5 text-[11px] text-[var(--text-muted)] transition hover:border-indigo-500/40 hover:text-[var(--text-secondary)] md:flex"
+        className="hidden h-6 w-72 items-center justify-between rounded-md border px-2.5 text-[11px] text-[var(--text-muted)] transition hover:border-indigo-500/40 hover:text-[var(--text-secondary)] lg:flex"
         style={{
           backgroundColor: 'var(--bg-canvas)',
           borderColor: 'var(--border-hairline)',
@@ -145,14 +201,14 @@ export function TitleBar() {
       >
         <span className="flex items-center gap-1.5">
           <Search className="h-3 w-3" />
-          Buscar misión, archivo o comando...
+          Archivo, comando o misión...
         </span>
         <kbd className="font-mono text-[10px] opacity-75">Ctrl+K</kbd>
       </button>
 
       {/* Right: Contextual Actions + Native-style Window Controls */}
       <div className="flex h-full items-center">
-        {view === 'studio' && (
+        {view === 'learn' && learnSubView === 'studio' && (
           <div className="mr-2 flex items-center gap-1">
             <button
               onClick={() => void runCurrentMissionCode()}

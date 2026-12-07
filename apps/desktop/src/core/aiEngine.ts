@@ -59,12 +59,23 @@ export async function runUnifiedAi(params: {
   code: string;
   lastError?: string;
   missionSummary?: string;
+  workspacePaths?: string[];
   activeSkills?: DiscoveredSkill[];
   question: string;
   signal?: AbortSignal;
 }): Promise<AiChatMessage> {
-  const { config, mode, filename, code, lastError, missionSummary, activeSkills, question, signal } =
-    params;
+  const {
+    config,
+    mode,
+    filename,
+    code,
+    lastError,
+    missionSummary,
+    workspacePaths,
+    activeSkills,
+    question,
+    signal,
+  } = params;
 
   if (config.provider === 'none') {
     throw new Error('Configura primero una IA (Ollama, Gemini, Claude u OpenAI) en Ajustes (Ctrl+,).');
@@ -80,9 +91,14 @@ export async function runUnifiedAi(params: {
       ? `\nSkills activas:\n${activeSkills.map((s) => `- ${s.name}: ${s.preview}`).join('\n')}`
       : '';
 
+  const treeBlock =
+    workspacePaths && workspacePaths.length > 0
+      ? `Archivos del proyecto (${workspacePaths.length}): ${workspacePaths.slice(0, 35).join(', ')}\n`
+      : '';
+
   const systemPrompt = (mode === 'tutor' ? TUTOR_SYSTEM : AGENT_SYSTEM) + skillsBlock;
-  const userPrompt = `Archivo: ${filename}
-${missionSummary ? `Contexto de misión: ${missionSummary}\n` : ''}Código actual:
+  const userPrompt = `Archivo activo: ${filename}
+${treeBlock}${missionSummary ? `Contexto de misión: ${missionSummary}\n` : ''}Código actual:
 \`\`\`
 ${code.slice(0, 8000)}
 \`\`\`

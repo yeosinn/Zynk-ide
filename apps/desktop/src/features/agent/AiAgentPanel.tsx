@@ -1,12 +1,22 @@
 import { useRef, useState } from 'react';
+import type { WorkspaceTreeEntry } from '@zynkide/shared';
 import { Check, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react';
 import { runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
 import { useZynkStore } from '../../core/store';
 import { ZynkDiffViewer } from '../../components/ZynkMonacoEditor';
 
+function flattenWorkspacePaths(entries: WorkspaceTreeEntry[], acc: string[] = []): string[] {
+  for (const e of entries) {
+    if (e.isDir) flattenWorkspacePaths(e.children, acc);
+    else acc.push(e.path);
+  }
+  return acc;
+}
+
 export function AiAgentPanel() {
   const {
     aiConfig,
+    workspaceTree,
     workspaceActiveFile,
     workspaceFileContents,
     consoleEntries,
@@ -61,6 +71,7 @@ export function AiAgentPanel() {
         filename: workspaceActiveFile.split(/[/\\]/).pop() ?? workspaceActiveFile,
         code,
         lastError,
+        workspacePaths: flattenWorkspacePaths(workspaceTree),
         activeSkills,
         question: q,
         signal: ctrl.signal,

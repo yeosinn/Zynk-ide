@@ -4,10 +4,13 @@ import {
   ChevronDown,
   ChevronUp,
   CircleX,
+  RotateCw,
   Trash2,
   X,
 } from 'lucide-react';
+import { isTauriEnvironment } from '../../core/bridge';
 import { useZynkStore } from '../../core/store';
+import { InteractiveTerminal } from './InteractiveTerminal';
 
 interface TerminalDrawerProps {
   showTestTab?: boolean;
@@ -30,26 +33,18 @@ export function TerminalDrawer({
     toggleConsoleExpanded,
     setConsoleTab,
     clearConsole,
-    execTerminalCommand,
   } = useZynkStore();
 
-  const [cmdInput, setCmdInput] = useState('');
+  const [ptyRestartToken, setPtyRestartToken] = useState(0);
 
   if (!consoleOpen) return null;
 
   const testResults = testResultsByMission[activeMissionId] ?? [];
 
-  const handleRunCmd = async () => {
-    const cmd = cmdInput.trim();
-    if (!cmd) return;
-    setCmdInput('');
-    await execTerminalCommand(cmd);
-  };
-
   return (
     <div
       className={`flex shrink-0 flex-col border-t transition-all duration-150 ${
-        consoleExpanded ? 'h-64' : 'h-44'
+        consoleExpanded ? 'h-72' : 'h-48'
       }`}
       style={{
         backgroundColor: 'var(--bg-surface)',
@@ -69,8 +64,21 @@ export function TerminalDrawer({
                 : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
             }`}
           >
-            Consola
+            Salida
           </button>
+
+          {showTerminalInput && (
+            <button
+              onClick={() => setConsoleTab('terminal')}
+              className={`border-b py-1.5 text-[11px] font-medium transition ${
+                consoleTab === 'terminal'
+                  ? 'border-indigo-500 text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+              }`}
+            >
+              {isTauriEnvironment() ? 'Terminal PTY' : 'Shell Web'}
+            </button>
+          )}
 
           {showTestTab && (
             <button
@@ -90,32 +98,31 @@ export function TerminalDrawer({
             </button>
           )}
 
-          {showTerminalInput && (
-            <button
-              onClick={() => setConsoleTab('terminal')}
-              className={`border-b py-1.5 text-[11px] font-medium transition ${
-                consoleTab === 'terminal'
-                  ? 'border-indigo-500 text-[var(--text-primary)]'
-                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-              }`}
-            >
-              Shell
-            </button>
-          )}
-
           <span className="font-mono text-[10px] text-[var(--text-muted)]">
             {appInfo?.runtime ?? 'local'}
           </span>
         </div>
 
         <div className="flex items-center gap-1 text-[var(--text-muted)]">
-          <button
-            onClick={clearConsole}
-            className="rounded p-1 transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-            title="Limpiar salida"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
+          {showTerminalInput && consoleTab === 'terminal' ? (
+            <button
+              onClick={() => setPtyRestartToken((n) => n + 1)}
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+              title="Reiniciar Shell en carpeta actual"
+            >
+              <RotateCw className="h-3 w-3" />
+              Reiniciar
+            </button>
+          ) : (
+            <button
+              onClick={clearConsole}
+              className="rounded p-1 transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+              title="Limpiar salida"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          )}
+
           <button
             onClick={toggleConsoleExpanded}
             className="rounded p-1 transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
@@ -133,70 +140,61 @@ export function TerminalDrawer({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 py-2 font-mono text-xs">
-        {consoleTab === 'tests' && showTestTab ? (
-          testResults.length === 0 ? (
-            <div className="text-[var(--text-muted)]">Pulsa Test para ejecutar la suite.</div>
-          ) : (
-            <div className="space-y-1.5">
-              {testResults.map((t) => (
-                <div key={t.id} className="flex items-start gap-2 text-xs">
-                  {t.passed ? (
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                  ) : (
-                    <CircleX className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
-                  )}
-                  <div>
-                    <div className={t.passed ? 'text-[var(--text-primary)]' : 'text-red-400'}>
-                      {t.label}
-                    </div>
-                    {t.error && (
-                      <div className="text-[11px] text-[var(--text-muted)]">{t.error}</div>
+      {/* Keep InteractiveTerminal mounted across tab switches when showTerminalInput is enabled */}
+      {showTerminalInput && (
+        <div className={consoleTab === 'terminal' ? 'min-h-0 flex-1' : 'hidden'}>
+          <InteractiveTerminal restartToken={ptyRestartToken} />
+        </div>
+      )}
+
+      {consoleTab !== 'terminal' && (
+        <div className="flex-1 overflow-y-auto px-3 py-2 font-mono text-xs">
+          {consoleTab === 'tests' && showTestTab ? (
+            testResults.length === 0 ? (
+              <div className="text-[var(--text-muted)]">Pulsa Test para ejecutar la suite.</div>
+            ) : (
+              <div className="space-y-1.5">
+                {testResults.map((t) => (
+                  <div key={t.id} className="flex items-start gap-2 text-xs">
+                    {t.passed ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    ) : (
+                      <CircleX className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
                     )}
+                    <div>
+                      <div className={t.passed ? 'text-[var(--text-primary)]' : 'text-red-400'}>
+                        {t.label}
+                      </div>
+                      {t.error && (
+                        <div className="text-[11px] text-[var(--text-muted)]">{t.error}</div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
+            )
+          ) : consoleEntries.length === 0 ? (
+            <div className="text-[var(--text-muted)]">Sin salida todavía.</div>
+          ) : (
+            <div className="space-y-1">
+              {consoleEntries.map((entry) => {
+                const colorClass =
+                  entry.level === 'stderr' || entry.level === 'fail'
+                    ? 'text-red-400'
+                    : entry.level === 'pass'
+                      ? 'text-emerald-400'
+                      : entry.level === 'system'
+                        ? 'text-[var(--text-muted)]'
+                        : 'text-[var(--text-primary)]';
+
+                return (
+                  <div key={entry.id} className={`whitespace-pre-wrap leading-relaxed ${colorClass}`}>
+                    {entry.text}
+                  </div>
+                );
+              })}
             </div>
-          )
-        ) : consoleEntries.length === 0 ? (
-          <div className="text-[var(--text-muted)]">Sin salida todavía.</div>
-        ) : (
-          <div className="space-y-1">
-            {consoleEntries.map((entry) => {
-              const colorClass =
-                entry.level === 'stderr' || entry.level === 'fail'
-                  ? 'text-red-400'
-                  : entry.level === 'pass'
-                    ? 'text-emerald-400'
-                    : entry.level === 'system'
-                      ? 'text-[var(--text-muted)]'
-                      : 'text-[var(--text-primary)]';
-
-              return (
-                <div key={entry.id} className={`whitespace-pre-wrap leading-relaxed ${colorClass}`}>
-                  {entry.text}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {showTerminalInput && consoleTab === 'terminal' && (
-        <div
-          className="flex h-8 shrink-0 items-center gap-2 border-t px-3 font-mono text-xs"
-          style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
-        >
-          <span className="text-indigo-400">$</span>
-          <input
-            value={cmdInput}
-            onChange={(e) => setCmdInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleRunCmd();
-            }}
-            placeholder="npm install, git status, node -v..."
-            className="w-full bg-transparent outline-none placeholder:text-[var(--text-muted)]"
-          />
+          )}
         </div>
       )}
     </div>

@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Blocks,
+  BookOpen,
   Code2,
+  FolderCode,
   FolderOpen,
-  Home,
+  GitBranch,
   Maximize2,
   Palette,
   Save,
   Search,
   Settings,
+  Sparkles,
   Terminal,
   Users,
 } from 'lucide-react';
@@ -26,12 +29,15 @@ export function CommandPalette() {
   const {
     commandPaletteOpen,
     workspaceRoot,
+    recentWorkspaces,
     themes,
     setCommandPaletteOpen,
     openMission,
     openLocalFolder,
+    openDemoWorkspace,
     saveCurrentWorkspaceFile,
     setView,
+    setIdeSidebarTab,
     toggleConsole,
     toggleZenMode,
     setThemeById,
@@ -42,9 +48,17 @@ export function CommandPalette() {
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   const actions: PaletteAction[] = useMemo(() => {
+    const recentItems: PaletteAction[] = recentWorkspaces.map((w) => ({
+      id: `recent-${w.path}`,
+      label: `Reciente: ${w.name}`,
+      hint: w.path,
+      icon: FolderCode,
+      run: () => void openLocalFolder(w.path),
+    }));
+
     const missionItems: PaletteAction[] = INITIAL_MISSIONS.map((m) => ({
       id: `mission-${m.id}`,
-      label: `Misión: ${m.title}`,
+      label: `Aprender: ${m.title}`,
       hint: m.type === 'bug_hunt' ? 'Bug Hunt' : m.type === 'audit_ai' ? 'Audita IA' : 'Reto',
       icon: Code2,
       run: () => openMission(m.id),
@@ -61,10 +75,17 @@ export function CommandPalette() {
     return [
       {
         id: 'open-folder',
-        label: 'Abrir carpeta local en el Editor...',
+        label: 'Abrir carpeta o proyecto en el IDE...',
         hint: 'Ctrl+O',
         icon: FolderOpen,
         run: () => void openLocalFolder(),
+      },
+      {
+        id: 'open-demo',
+        label: 'Abrir proyecto demo TypeScript interactivo',
+        hint: 'IDE',
+        icon: Sparkles,
+        run: () => void openDemoWorkspace(),
       },
       ...(workspaceRoot
         ? [
@@ -75,24 +96,43 @@ export function CommandPalette() {
               icon: Save,
               run: () => void saveCurrentWorkspaceFile(),
             },
+            {
+              id: 'ide-search',
+              label: 'Buscar texto en el proyecto',
+              hint: 'Search',
+              icon: Search,
+              run: () => setIdeSidebarTab('search'),
+            },
+            {
+              id: 'ide-git',
+              label: 'Ver estado Git y Diffs',
+              hint: 'Git',
+              icon: GitBranch,
+              run: () => setIdeSidebarTab('git'),
+            },
           ]
         : []),
-      ...missionItems,
-      ...themeItems,
-      { id: 'nav-home', label: 'Ir a Inicio', icon: Home, run: () => setView('home') },
-      { id: 'nav-ext', label: 'Ir a Temas & Skills', icon: Blocks, run: () => setView('extensions') },
-      { id: 'nav-social', label: 'Ir a Amigos y Logros', icon: Users, run: () => setView('social') },
-      { id: 'open-settings', label: 'Abrir Ajustes (VPS y Motor IA)', hint: 'Ctrl+,', icon: Settings, run: () => setSettingsOpen(true) },
-      { id: 'toggle-console', label: 'Mostrar / ocultar consola', hint: 'Ctrl+J', icon: Terminal, run: toggleConsole },
+      ...recentItems,
+      { id: 'nav-ide', label: 'Ir al IDE principal', icon: FolderCode, run: () => setView('editor') },
+      { id: 'nav-learn', label: 'Ir al apartado Aprender', icon: BookOpen, run: () => setView('learn') },
+      { id: 'nav-ext', label: 'Ir a Temas, Skills & MCP', icon: Blocks, run: () => setView('extensions') },
+      { id: 'nav-social', label: 'Ir a Comunidad & Collab', icon: Users, run: () => setView('social') },
+      { id: 'open-settings', label: 'Abrir Ajustes (IA, MCP y Servidor)', hint: 'Ctrl+,', icon: Settings, run: () => setSettingsOpen(true) },
+      { id: 'toggle-console', label: 'Mostrar / ocultar Terminal PTY', hint: 'Ctrl+J', icon: Terminal, run: toggleConsole },
       { id: 'toggle-zen', label: 'Alternar Modo Zen', hint: 'Ctrl+\\', icon: Maximize2, run: toggleZenMode },
+      ...themeItems,
+      ...missionItems,
     ];
   }, [
     workspaceRoot,
+    recentWorkspaces,
     themes,
     openMission,
     openLocalFolder,
+    openDemoWorkspace,
     saveCurrentWorkspaceFile,
     setView,
+    setIdeSidebarTab,
     setSettingsOpen,
     toggleConsole,
     toggleZenMode,

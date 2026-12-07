@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import Editor, { DiffEditor, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
-import { initMonacoEnvironment, languageFromFilename } from '../core/monacoSetup';
+import { initMonacoEnvironment, languageFromFilename, monacoModelPath } from '../core/monacoSetup';
 import type { YjsCollabSession } from '../core/apiClient';
 import { useZynkStore } from '../core/store';
 
@@ -9,6 +9,7 @@ initMonacoEnvironment();
 
 interface ZynkMonacoEditorProps {
   filename: string;
+  workspaceRoot?: string | null;
   value: string;
   readOnly?: boolean;
   onChange?: (val: string) => void;
@@ -17,12 +18,15 @@ interface ZynkMonacoEditorProps {
 
 export function ZynkMonacoEditor({
   filename,
+  workspaceRoot = null,
   value,
   readOnly = false,
   onChange,
   yjsSession,
 }: ZynkMonacoEditorProps) {
   const themeId = useZynkStore((s) => s.themeId);
+  const pendingRevealLocation = useZynkStore((s) => s.pendingRevealLocation);
+  const clearPendingRevealLocation = useZynkStore((s) => s.clearPendingRevealLocation);
   const setCursorPosition = useZynkStore((s) => s.setCursorPosition);
   const setDiagnostics = useZynkStore((s) => s.setDiagnostics);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -53,6 +57,19 @@ export function ZynkMonacoEditor({
       markerDisposable.dispose();
     });
   };
+
+  // Jump to exact line/column when user clicks a search match
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !pendingRevealLocation) return;
+    if (pendingRevealLocation.filePath === filename) {
+      const { line, column } = pendingRevealLocation;
+      editor.revealLineInCenter(line);
+      editor.setPosition({ lineNumber: line, column });
+      editor.focus();
+      clearPendingRevealLocation();
+    }
+  }, [pendingRevealLocation, filename, clearPendingRevealLocation]);
 
   // Optional Yjs real-time collaboration binding over Monaco ITextModel
   useEffect(() => {
@@ -100,11 +117,12 @@ export function ZynkMonacoEditor({
   }, [yjsSession, readOnly]);
 
   const lang = languageFromFilename(filename);
+  const modelPath = monacoModelPath(workspaceRoot, filename);
 
   return (
     <div className="h-full w-full" style={{ backgroundColor: 'var(--bg-canvas)' }}>
       <Editor
-        path={filename}
+        path={modelPath}
         language={lang}
         value={value}
         theme={themeId}

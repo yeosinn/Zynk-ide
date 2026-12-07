@@ -1,5 +1,9 @@
 mod db;
+mod mcp;
+mod pty;
+mod recent;
 mod runner;
+mod search;
 mod workspace;
 
 use serde::Serialize;
@@ -30,6 +34,7 @@ pub fn run() {
             let conn = db::init_database(app.handle())?;
             app.manage(db::DbState(Mutex::new(conn)));
             app.manage(runner::ProcessState(Mutex::new(None)));
+            app.manage(pty::PtyState(Mutex::new(std::collections::HashMap::new())));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -41,6 +46,9 @@ pub fn run() {
                             let _ = child.wait();
                         }
                     }
+                }
+                if let Some(pty_state) = window.try_state::<pty::PtyState>() {
+                    pty::kill_all_ptys(&pty_state);
                 }
             }
         })
@@ -62,6 +70,20 @@ pub fn run() {
             workspace::git_init_and_commit,
             workspace::scan_workspace_extensions,
             workspace::save_ai_checkpoint,
+            search::search_workspace_files,
+            search::load_workspace_ts_context,
+            search::load_workspace_snippets,
+            search::git_file_diff,
+            recent::db_record_recent_workspace,
+            recent::db_list_recent_workspaces,
+            recent::db_remove_recent_workspace,
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill,
+            mcp::mcp_list_servers,
+            mcp::mcp_list_tools,
+            mcp::mcp_call_tool,
             runner::run_js_sandbox,
             runner::run_mission_tests,
             runner::run_workspace_file,

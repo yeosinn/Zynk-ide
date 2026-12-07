@@ -1,27 +1,31 @@
-import { AlertCircle, AlertTriangle, Cloud, GitBranch, Palette, Terminal } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Cloud, GitBranch, Palette, Sparkles, Terminal } from 'lucide-react';
 import { languageFromFilename } from '../core/monacoSetup';
 import { useZynkStore } from '../core/store';
 
 export function StatusBar() {
   const {
     view,
+    learnSubView,
     gitSummary,
     diagnostics,
     cursorPosition,
     workspaceActiveFile,
     activeTab,
+    loadedSnippetsCount,
     appInfo,
     currentUser,
     aiConfig,
     getActiveTheme,
     cycleTheme,
     setSettingsOpen,
+    setIdeSidebarTab,
     setView,
   } = useZynkStore();
 
   const theme = getActiveTheme();
+  const inLearnStudio = view === 'learn' && learnSubView === 'studio';
   const activeFilename =
-    view === 'editor' ? workspaceActiveFile : view === 'studio' ? activeTab : null;
+    view === 'editor' ? workspaceActiveFile : inLearnStudio ? activeTab : null;
   const lang = activeFilename ? languageFromFilename(activeFilename) : null;
 
   return (
@@ -35,25 +39,25 @@ export function StatusBar() {
     >
       <div className="flex items-center gap-3.5">
         {view === 'editor' && gitSummary?.isRepo && (
-          <span className="flex items-center gap-1 text-[var(--text-secondary)]">
+          <button
+            onClick={() => setIdeSidebarTab('git')}
+            className="flex items-center gap-1 text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
+            title="Ver cambios Git"
+          >
             <GitBranch className="h-3 w-3 text-indigo-400" />
             {gitSummary.branch}
             {gitSummary.changedFiles > 0 && ` (${gitSummary.changedFiles})`}
-          </span>
+          </button>
         )}
 
-        {(view === 'studio' || view === 'editor') && (
+        {(inLearnStudio || view === 'editor') && (
           <span className="flex items-center gap-2">
             <span className="flex items-center gap-1">
-              <AlertCircle
-                className={`h-3 w-3 ${diagnostics.errors > 0 ? 'text-red-400' : ''}`}
-              />
+              <AlertCircle className={`h-3 w-3 ${diagnostics.errors > 0 ? 'text-red-400' : ''}`} />
               {diagnostics.errors}
             </span>
             <span className="flex items-center gap-1">
-              <AlertTriangle
-                className={`h-3 w-3 ${diagnostics.warnings > 0 ? 'text-amber-400' : ''}`}
-              />
+              <AlertTriangle className={`h-3 w-3 ${diagnostics.warnings > 0 ? 'text-amber-400' : ''}`} />
               {diagnostics.warnings}
             </span>
           </span>
@@ -64,8 +68,13 @@ export function StatusBar() {
           className="flex items-center gap-1 transition hover:text-[var(--text-primary)]"
           title="Configurar IA"
         >
+          <Sparkles className="h-3 w-3 text-indigo-400" />
           IA: {aiConfig.provider === 'none' ? 'Sin configurar' : aiConfig.provider}
         </button>
+
+        {loadedSnippetsCount > 0 && view === 'editor' && (
+          <span className="hidden sm:inline">{loadedSnippetsCount} snippets</span>
+        )}
       </div>
 
       <div className="flex items-center gap-4">

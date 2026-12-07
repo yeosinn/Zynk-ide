@@ -1,25 +1,74 @@
-import { Blocks, BookOpen, FolderCode, Home, Palette, Settings, Terminal, Users } from 'lucide-react';
-import { useZynkStore, type ActiveView } from '../core/store';
+import {
+  Blocks,
+  BookOpen,
+  FolderCode,
+  GitBranch,
+  Palette,
+  Search,
+  Settings,
+  Terminal,
+  Users,
+} from 'lucide-react';
+import { useZynkStore, type IdeSidebarTab } from '../core/store';
 
 export function ActivityRail() {
   const {
     view,
+    ideSidebarTab,
+    gitSummary,
     appInfo,
     consoleOpen,
     currentUser,
     setView,
+    setIdeSidebarTab,
     cycleTheme,
     toggleConsole,
     setSettingsOpen,
   } = useZynkStore();
 
-  const navItems: { id: ActiveView; label: string; icon: typeof Home }[] = [
-    { id: 'home', label: 'Inicio', icon: Home },
-    { id: 'studio', label: 'Academia', icon: BookOpen },
-    { id: 'editor', label: 'Editor Local', icon: FolderCode },
-    { id: 'extensions', label: 'Temas & Skills', icon: Blocks },
-    { id: 'social', label: 'Amigos & Logros', icon: Users },
+  const ideTools: { id: IdeSidebarTab; label: string; icon: typeof FolderCode; badge?: number }[] = [
+    { id: 'explorer', label: 'IDE · Explorador', icon: FolderCode },
+    { id: 'search', label: 'Buscar en el proyecto', icon: Search },
+    {
+      id: 'git',
+      label: 'Control Git',
+      icon: GitBranch,
+      badge: gitSummary?.isRepo && gitSummary.changedFiles > 0 ? gitSummary.changedFiles : undefined,
+    },
   ];
+
+  const renderRailBtn = (opts: {
+    key: string;
+    active: boolean;
+    label: string;
+    icon: typeof FolderCode;
+    badge?: number;
+    onClick: () => void;
+  }) => {
+    const Icon = opts.icon;
+    return (
+      <button
+        key={opts.key}
+        onClick={opts.onClick}
+        title={opts.label}
+        className={`relative flex h-8 w-8 items-center justify-center rounded-md transition ${
+          opts.active
+            ? 'bg-white/[0.08] text-[var(--text-primary)]'
+            : 'text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-[var(--text-secondary)]'
+        }`}
+      >
+        {opts.active && (
+          <span className="absolute -left-[6px] h-4 w-[2px] rounded-full bg-indigo-500" />
+        )}
+        <Icon className="h-4 w-4" strokeWidth={1.6} />
+        {opts.badge && opts.badge > 0 ? (
+          <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-indigo-600 px-1 font-mono text-[8.5px] font-bold text-white">
+            {opts.badge > 9 ? '9+' : opts.badge}
+          </span>
+        ) : null}
+      </button>
+    );
+  };
 
   return (
     <aside
@@ -30,34 +79,49 @@ export function ActivityRail() {
       }}
     >
       <div className="flex flex-col items-center gap-1.5">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = view === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setView(item.id)}
-              title={item.label}
-              className={`relative flex h-8 w-8 items-center justify-center rounded-md transition ${
-                active
-                  ? 'bg-white/[0.08] text-[var(--text-primary)]'
-                  : 'text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-[var(--text-secondary)]'
-              }`}
-            >
-              {active && (
-                <span className="absolute -left-[6px] h-4 w-[2px] rounded-full bg-indigo-500" />
-              )}
-              <Icon className="h-4 w-4" strokeWidth={1.6} />
-            </button>
-          );
+        {ideTools.map((tool) =>
+          renderRailBtn({
+            key: `ide-${tool.id}`,
+            active: view === 'editor' && ideSidebarTab === tool.id,
+            label: tool.label,
+            icon: tool.icon,
+            badge: tool.badge,
+            onClick: () => setIdeSidebarTab(tool.id),
+          })
+        )}
+
+        {renderRailBtn({
+          key: 'extensions',
+          active: view === 'extensions',
+          label: 'Temas, Skills & MCP',
+          icon: Blocks,
+          onClick: () => setView('extensions'),
+        })}
+
+        <div className="my-1.5 w-5 border-t" style={{ borderColor: 'var(--border-hairline)' }} />
+
+        {renderRailBtn({
+          key: 'learn',
+          active: view === 'learn',
+          label: 'Apartado Aprender (Academia)',
+          icon: BookOpen,
+          onClick: () => setView('learn'),
+        })}
+
+        {renderRailBtn({
+          key: 'social',
+          active: view === 'social',
+          label: 'Amigos, Logros & Collab',
+          icon: Users,
+          onClick: () => setView('social'),
         })}
       </div>
 
       <div className="flex flex-col items-center gap-1.5">
-        {(view === 'studio' || view === 'editor') && (
+        {(view === 'editor' || view === 'learn') && (
           <button
             onClick={toggleConsole}
-            title="Consola (Ctrl+J)"
+            title="Terminal & Consola (Ctrl+J)"
             className={`flex h-8 w-8 items-center justify-center rounded-md transition ${
               consoleOpen
                 ? 'bg-white/[0.07] text-[var(--text-primary)]'

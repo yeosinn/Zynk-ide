@@ -6,12 +6,15 @@ import type {
   FriendRecord,
   FriendSolution,
   GitSummary,
+  McpServerSummary,
   MissionTestCase,
   PresenceUser,
+  RecentWorkspaceEntry,
   ServerUser,
   SharedSnippetDetail,
   SharedSnippetSummary,
   WorkspaceExtensionsScan,
+  WorkspaceSearchMatch,
   WorkspaceTreeEntry,
 } from '@zynkide/shared';
 import { INITIAL_MISSIONS, INITIAL_TRACKS, type ExtendedMission } from './curriculum';
@@ -21,20 +24,33 @@ import {
   parseVsCodeThemeJson,
   type ZynkThemeDefinition,
 } from './themes';
-import { registerMonacoTheme } from './monacoSetup';
+import {
+  registerMonacoTheme,
+  registerWorkspaceSnippets,
+  syncWorkspaceContextToMonaco,
+} from './monacoSetup';
+import { VIRTUAL_DEMO_ROOT } from './virtualWorkspace';
 import {
   createProjectFromTemplate,
   createWorkspaceEntry,
+  dbListRecentWorkspaces,
   dbLoadSnapshot,
+  dbRecordRecentWorkspace,
+  dbRemoveRecentWorkspace,
   dbSaveAuth,
   dbSaveMissionNote,
   dbSaveMissionProgress,
   dbSaveSetting,
   deleteWorkspaceEntry,
   getAppInfo,
+  gitFileDiff,
   gitInitAndCommit,
   gitWorkspaceStatus,
   listWorkspaceTree,
+  loadWebSetting,
+  loadWorkspaceSnippets,
+  loadWorkspaceTsContext,
+  mcpListServers,
   pickWorkspaceFolder,
   readWorkspaceFile,
   runJsSandbox,
@@ -43,6 +59,7 @@ import {
   runWorkspaceFile,
   saveAiCheckpoint,
   scanWorkspaceExtensions,
+  searchWorkspaceFiles,
   startLongProcess,
   stopLongProcess,
   writeWorkspaceFile,
@@ -65,7 +82,9 @@ import {
   syncProgress,
 } from './apiClient';
 
-export type ActiveView = 'home' | 'studio' | 'editor' | 'extensions' | 'social';
+export type ActiveView = 'editor' | 'extensions' | 'learn' | 'social';
+export type IdeSidebarTab = 'explorer' | 'search' | 'git';
+export type LearnSubView = 'overview' | 'studio';
 export type RightPanelTab = 'flow' | 'hints' | 'notes' | 'friends';
 export type ConsoleTab = 'output' | 'tests' | 'terminal';
 
@@ -121,14 +140,22 @@ interface ZynkStore {
   unlockedHintsByMission: Record<string, number>;
   notesByMission: Record<string, string>;
 
-  // Real Local IDE
+  // Real Local & Virtual IDE
+  ideSidebarTab: IdeSidebarTab;
+  learnSubView: LearnSubView;
   workspaceRoot: string | null;
+  recentWorkspaces: RecentWorkspaceEntry[];
   workspaceTree: WorkspaceTreeEntry[];
   workspaceOpenFiles: string[];
   workspaceActiveFile: string | null;
   workspaceFileContents: Record<string, string>;
   workspaceSavedContents: Record<string, string>;
+  pendingRevealLocation: { filePath: string; line: number; column: number } | null;
+  searchQuery: string;
+  searchCaseSensitive: boolean;
+  searchResults: WorkspaceSearchMatch[];
   gitSummary: GitSummary | null;
+  gitDiffPreview: { filePath: string; original: string; current: string } | null;
   processRunning: boolean;
   editorRightOpen: boolean;
   lastAiRollback: { filePath: string; previousContent: string } | null;
@@ -136,6 +163,8 @@ interface ZynkStore {
   // Extensions, Skills & MCP
   workspaceExtensions: WorkspaceExtensionsScan | null;
   activeSkillNames: string[];
+  mcpServers: McpServerSummary[];
+  loadedSnippetsCount: number;
 
   // Social & Cloud
   serverUrl: string;
@@ -190,7 +219,12 @@ interface ZynkStore {
   getActiveMission: () => ExtendedMission;
 
   // Workspace IDE
+  setIdeSidebarTab: (tab: IdeSidebarTab) => void;
+  setLearnSubView: (sub: LearnSubView) => void;
   openLocalFolder: (explicitPath?: string) => Promise<void>;
+  openDemoWorkspace: () => Promise<void>;
+  closeWorkspace: () => void;
+  removeRecentWorkspace: (path: string) => Promise<void>;
   createTemplateProject: (name: string, templateId: string) => Promise<void>;
   refreshWorkspaceTree: () => Promise<void>;
   openWorkspaceFile: (filePath: string) => Promise<void>;
@@ -198,6 +232,11 @@ interface ZynkStore {
   deleteWorkspaceItem: (targetPath: string) => Promise<void>;
   closeWorkspaceTab: (filePath: string) => void;
   setWorkspaceActiveFile: (filePath: string) => void;
+  clearPendingRevealLocation: () => void;
+  runWorkspaceSearch: (query: string, caseSensitive?: boolean) => Promise<void>;
+  openSearchMatch: (match: WorkspaceSearchMatch) => Promise<void>;
+  openGitDiff: (relPath: string) => Promise<void>;
+  closeGitDiff: () => void;
   updateWorkspaceFileContent: (content: string) => void;
   saveCurrentWorkspaceFile: () => Promise<void>;
   runCurrentWorkspaceFile: () => Promise<void>;
@@ -244,7 +283,9 @@ const initialMission = INITIAL_MISSIONS[0];
 applyThemeCss(BUILTIN_THEMES[0]);
 
 export const useZynkStore = create<ZynkStore>((set, get) => ({
-  view: 'home',
+  view: 'editor',
+  ideSidebarTab: 'explorer',
+  learnSubView: 'overview',
   themeId: 'zynk-obsidian',
   themes: BUILTIN_THEMES,
   appInfo: null,
@@ -265,18 +306,26 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   notesByMission: {},
 
   workspaceRoot: null,
+  recentWorkspaces: [],
   workspaceTree: [],
   workspaceOpenFiles: [],
   workspaceActiveFile: null,
   workspaceFileContents: {},
   workspaceSavedContents: {},
+  pendingRevealLocation: null,
+  searchQuery: '',
+  searchCaseSensitive: false,
+  searchResults: [],
   gitSummary: null,
+  gitDiffPreview: null,
   processRunning: false,
   editorRightOpen: true,
   lastAiRollback: null,
 
   workspaceExtensions: null,
   activeSkillNames: [],
+  mcpServers: [],
+  loadedSnippetsCount: 0,
 
   serverUrl: DEFAULT_SERVER_URL,
   authToken: null,
@@ -311,8 +360,11 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   toasts: [],
 
   initRuntime: async () => {
-    const info = await getAppInfo();
-    const snap = await dbLoadSnapshot();
+    const [info, snap, recent] = await Promise.all([
+      getAppInfo(),
+      dbLoadSnapshot(),
+      dbListRecentWorkspaces().catch(() => []),
+    ]);
 
     if (snap) {
       const savedThemeId = snap.settings.theme_id || 'zynk-obsidian';
@@ -340,6 +392,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
       set({
         appInfo: info,
+        recentWorkspaces: recent,
         themeId: foundTheme.id,
         xp: snap.xp,
         currentStreak: snap.currentStreak,
@@ -356,7 +409,28 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         void get().refreshSocialData();
       }
     } else {
-      set({ appInfo: info });
+      const savedWebTheme = loadWebSetting('theme_id');
+      const webTheme = savedWebTheme
+        ? get().themes.find((t) => t.id === savedWebTheme) ?? BUILTIN_THEMES[0]
+        : BUILTIN_THEMES[0];
+      applyThemeCss(webTheme);
+
+      let webAi = DEFAULT_AI_CONFIG;
+      const savedWebAi = loadWebSetting('ai_config');
+      if (savedWebAi) {
+        try {
+          webAi = { ...DEFAULT_AI_CONFIG, ...JSON.parse(savedWebAi) };
+        } catch {
+          // ignore
+        }
+      }
+
+      set({
+        appInfo: info,
+        recentWorkspaces: recent,
+        themeId: webTheme.id,
+        aiConfig: webAi,
+      });
     }
   },
 
@@ -364,10 +438,11 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     set({ view });
     if (presenceHandle) {
       const m = get().getActiveMission();
+      const inStudio = view === 'learn' && get().learnSubView === 'studio';
       presenceHandle.sendPresence(
-        view === 'studio' ? 'in_mission' : view === 'editor' ? 'coding' : 'online',
-        view === 'studio' ? m.id : undefined,
-        view === 'studio' ? m.title : undefined
+        inStudio ? 'in_mission' : view === 'editor' ? 'coding' : 'online',
+        inStudio ? m.id : undefined,
+        inStudio ? m.title : undefined
       );
     }
   },
@@ -428,7 +503,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     const mission = INITIAL_MISSIONS.find((m) => m.id === missionId);
     if (!mission) return;
     set({
-      view: 'studio',
+      view: 'learn',
+      learnSubView: 'studio',
       activeMissionId: mission.id,
       openTabs: mission.files.map((f) => f.name),
       activeTab: mission.files[0].name,
@@ -624,26 +700,98 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     return INITIAL_MISSIONS.find((m) => m.id === id) ?? INITIAL_MISSIONS[0];
   },
 
+  setIdeSidebarTab: (tab) => set({ view: 'editor', ideSidebarTab: tab, leftPanelOpen: true }),
+
+  setLearnSubView: (sub) => set({ view: 'learn', learnSubView: sub }),
+
+  openDemoWorkspace: async () => {
+    await get().openLocalFolder(VIRTUAL_DEMO_ROOT);
+  },
+
+  closeWorkspace: () =>
+    set({
+      workspaceRoot: null,
+      workspaceTree: [],
+      workspaceOpenFiles: [],
+      workspaceActiveFile: null,
+      workspaceFileContents: {},
+      workspaceSavedContents: {},
+      gitSummary: null,
+      gitDiffPreview: null,
+      searchResults: [],
+      workspaceExtensions: null,
+      mcpServers: [],
+      loadedSnippetsCount: 0,
+    }),
+
+  removeRecentWorkspace: async (path) => {
+    await dbRemoveRecentWorkspace(path);
+    const recent = await dbListRecentWorkspaces().catch(() => []);
+    set({ recentWorkspaces: recent });
+  },
+
   openLocalFolder: async (explicitPath) => {
     try {
       const folder = explicitPath ?? (await pickWorkspaceFolder());
       if (!folder) return;
-      const [tree, gitSummary, extScan] = await Promise.all([
+      const folderName =
+        folder === VIRTUAL_DEMO_ROOT ? 'Zynk Starter (Demo Web)' : folder.split(/[/\\]/).pop() || folder;
+
+      const [tree, gitSummary, extScan, mcpServers, tsContext, snippets] = await Promise.all([
         listWorkspaceTree(folder),
         gitWorkspaceStatus(folder),
         scanWorkspaceExtensions(folder),
+        mcpListServers(folder).catch(() => []),
+        loadWorkspaceTsContext(folder).catch(() => []),
+        loadWorkspaceSnippets(folder).catch(() => []),
       ]);
+
+      syncWorkspaceContextToMonaco(tsContext);
+      const loadedSnippetsCount = registerWorkspaceSnippets(snippets);
+
+      await dbRecordRecentWorkspace(folder, folderName).catch(() => {});
+      const recent = await dbListRecentWorkspaces().catch(() => []);
+
       set({
         view: 'editor',
+        ideSidebarTab: 'explorer',
         workspaceRoot: folder,
+        recentWorkspaces: recent,
         workspaceTree: tree,
         workspaceOpenFiles: [],
         workspaceActiveFile: null,
         gitSummary,
+        gitDiffPreview: null,
+        searchResults: [],
         workspaceExtensions: extScan,
         activeSkillNames: extScan?.skills.map((s) => s.name) ?? [],
+        mcpServers,
+        loadedSnippetsCount,
       });
-      get().pushToast('info', `Carpeta abierta: ${folder.split(/[/\\]/).pop()}`);
+
+      // Open default entry file cleanly so editor is immediately ready
+      const findStarter = (entries: WorkspaceTreeEntry[]): string | null => {
+        const preferred = ['src/index.ts', 'index.ts', 'index.mjs', 'main.ts', 'src/main.rs', 'README.md'];
+        const flat: string[] = [];
+        const walk = (list: WorkspaceTreeEntry[]) => {
+          for (const item of list) {
+            if (item.isDir) walk(item.children);
+            else flat.push(item.path);
+          }
+        };
+        walk(entries);
+        for (const p of preferred) {
+          const hit = flat.find((f) => f.replace(/\\/g, '/').endsWith(p));
+          if (hit) return hit;
+        }
+        return flat[0] ?? null;
+      };
+      const firstFile = findStarter(tree);
+      if (firstFile) {
+        await get().openWorkspaceFile(firstFile);
+      }
+
+      get().pushToast('info', `Proyecto abierto: ${folderName}`);
     } catch (err) {
       get().pushToast('error', String(err));
     }
@@ -655,7 +803,10 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       if (!parent) return;
       const createdPath = await createProjectFromTemplate(parent, name, templateId);
       await get().openLocalFolder(createdPath);
-      const entry = `${createdPath}${createdPath.includes('\\') ? '\\' : '/'}index.mjs`;
+      const entry =
+        createdPath === VIRTUAL_DEMO_ROOT
+          ? `${name}/src/index.mjs`
+          : `${createdPath}${createdPath.includes('\\') ? '\\' : '/'}index.mjs`;
       await get().openWorkspaceFile(entry);
       get().pushToast('success', `Proyecto "${name}" creado desde plantilla`);
     } catch (err) {
@@ -667,12 +818,23 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     const root = get().workspaceRoot;
     if (!root) return;
     try {
-      const [tree, gitSummary, extScan] = await Promise.all([
+      const [tree, gitSummary, extScan, mcpServers, tsContext, snippets] = await Promise.all([
         listWorkspaceTree(root),
         gitWorkspaceStatus(root),
         scanWorkspaceExtensions(root),
+        mcpListServers(root).catch(() => []),
+        loadWorkspaceTsContext(root).catch(() => []),
+        loadWorkspaceSnippets(root).catch(() => []),
       ]);
-      set({ workspaceTree: tree, gitSummary, workspaceExtensions: extScan });
+      syncWorkspaceContextToMonaco(tsContext);
+      const loadedSnippetsCount = registerWorkspaceSnippets(snippets);
+      set({
+        workspaceTree: tree,
+        gitSummary,
+        workspaceExtensions: extScan,
+        mcpServers,
+        loadedSnippetsCount,
+      });
     } catch (err) {
       get().pushToast('error', String(err));
     }
@@ -735,7 +897,53 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       return { workspaceOpenFiles: next, workspaceActiveFile: nextActive };
     }),
 
-  setWorkspaceActiveFile: (filePath) => set({ workspaceActiveFile: filePath }),
+  setWorkspaceActiveFile: (filePath) => set({ workspaceActiveFile: filePath, gitDiffPreview: null }),
+
+  clearPendingRevealLocation: () => set({ pendingRevealLocation: null }),
+
+  runWorkspaceSearch: async (query, caseSensitive) => {
+    const root = get().workspaceRoot;
+    const cs = caseSensitive ?? get().searchCaseSensitive;
+    set({ searchQuery: query, searchCaseSensitive: cs });
+    if (!root || !query.trim()) {
+      set({ searchResults: [] });
+      return;
+    }
+    try {
+      const matches = await searchWorkspaceFiles(root, query, cs);
+      set({ searchResults: matches });
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  openSearchMatch: async (match) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    const sep = root.includes('\\') ? '\\' : '/';
+    const fullPath =
+      root.startsWith('virtual://') ? match.path : `${root.replace(/[/\\]+$/, '')}${sep}${match.path.replace(/\//g, sep)}`;
+    await get().openWorkspaceFile(fullPath);
+    set({
+      gitDiffPreview: null,
+      pendingRevealLocation: { filePath: fullPath, line: match.line, column: match.column },
+    });
+  },
+
+  openGitDiff: async (relPath) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      const [original, current] = await gitFileDiff(root, relPath);
+      set({
+        gitDiffPreview: { filePath: relPath, original, current },
+      });
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  closeGitDiff: () => set({ gitDiffPreview: null }),
 
   updateWorkspaceFileContent: (content) =>
     set((s) => {
