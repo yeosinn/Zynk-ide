@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronUp,
   CircleX,
+  ExternalLink,
+  Lightbulb,
   RotateCw,
   Server,
   Sparkles,
@@ -253,50 +255,66 @@ export function TerminalDrawer({
 
       {consoleTab !== 'terminal' && (
         <div className="selectable-text flex-1 overflow-y-auto px-3 py-2 font-mono text-xs">
-          {consoleTab === 'output' && lastErrorDiagnosis && (
-            <div
-              className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 font-sans text-xs"
-              style={{
-                backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                borderColor: 'rgba(239, 68, 68, 0.35)',
-              }}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 font-semibold text-red-300">
-                  <Wrench className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t.doctorTitle}: {lastErrorDiagnosis.title}</span>
+          {consoleTab === 'output' && lastErrorDiagnosis && (() => {
+            const isTip = lastErrorDiagnosis.severity === 'tip';
+            return (
+              <div
+                className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 font-sans text-xs"
+                style={{
+                  backgroundColor: isTip ? 'rgba(245, 158, 11, 0.08)' : 'rgba(239, 68, 68, 0.08)',
+                  borderColor: isTip ? 'rgba(245, 158, 11, 0.35)' : 'rgba(239, 68, 68, 0.35)',
+                }}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className={`flex items-center gap-1.5 font-semibold ${isTip ? 'text-amber-300' : 'text-red-300'}`}>
+                    {isTip ? <Lightbulb className="h-3.5 w-3.5 shrink-0" /> : <Wrench className="h-3.5 w-3.5 shrink-0" />}
+                    <span>{isTip ? lastErrorDiagnosis.title : `${t.doctorTitle}: ${lastErrorDiagnosis.title}`}</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                    {lastErrorDiagnosis.explanation}
+                  </p>
                 </div>
-                <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                  {lastErrorDiagnosis.explanation}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {lastErrorDiagnosis.autoFix && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {lastErrorDiagnosis.externalUrl && (
+                    <a
+                      href={lastErrorDiagnosis.externalUrl.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-amber-500"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      {lastErrorDiagnosis.externalUrl.label}
+                    </a>
+                  )}
+                  {lastErrorDiagnosis.autoFix && (
+                    <button
+                      onClick={() => void applyErrorDoctorFix()}
+                      className="flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-emerald-500"
+                    >
+                      <Wrench className="h-3 w-3" />
+                      {lastErrorDiagnosis.autoFixLabel ?? t.doctorFixAuto}
+                    </button>
+                  )}
+                  {!isTip && (
+                    <button
+                      onClick={() => triggerAiErrorRepair(lastErrorDiagnosis.rawError)}
+                      className="flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-indigo-500"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      {t.doctorFixAi}
+                    </button>
+                  )}
                   <button
-                    onClick={() => void applyErrorDoctorFix()}
-                    className="flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-emerald-500"
+                    onClick={dismissErrorDoctor}
+                    className="rounded p-1 text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                    title="Descartar"
                   >
-                    <Wrench className="h-3 w-3" />
-                    {lastErrorDiagnosis.autoFixLabel ?? t.doctorFixAuto}
+                    <X className="h-3.5 w-3.5" />
                   </button>
-                )}
-                <button
-                  onClick={() => triggerAiErrorRepair(lastErrorDiagnosis.rawError)}
-                  className="flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-indigo-500"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  {t.doctorFixAi}
-                </button>
-                <button
-                  onClick={dismissErrorDoctor}
-                  className="rounded p-1 text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-                  title="Descartar"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
           {consoleTab === 'tests' && showTestTab ? (
             testResults.length === 0 ? (
               <div className="text-[var(--text-muted)]">Pulsa Test para ejecutar la suite.</div>

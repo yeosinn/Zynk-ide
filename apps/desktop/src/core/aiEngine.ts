@@ -15,20 +15,22 @@ Reglas:
 2. NUNCA regales el código completo de la solución.
 3. Da pistas conceptuales basadas en el código, imágenes o error del alumno.`;
 
-const AGENT_SYSTEM = `Eres Zynk Agent, un asistente de ingeniería integrado en ZynkIDE.
+const AGENT_SYSTEM = `Eres Zynk Agent, un ingeniero asistente integrado en ZynkIDE.
 Reglas:
-1. Responde en español claro y directo.
-2. Analiza el archivo activo, los archivos adjuntos y las capturas de pantalla si las hay.
-3. Si el usuario pide modificar o arreglar el archivo activo, explica brevemente el cambio y devuelve el archivo COMPLETO actualizado dentro de estos delimitadores exactos:
+1. Responde en español claro, directo y bien estructurado en Markdown.
+2. Analiza el archivo activo, los archivos adjuntos, errores y capturas de pantalla si las hay.
+3. SIEMPRE que el usuario pida modificar, corregir, cambiar, refactorizar, mejorar o proponer un diff/arreglo del archivo activo, explica brevemente los cambios y DEBES devolver el archivo COMPLETO actualizado dentro de estos delimitadores exactos (sin abreviar con "// ..."):
 <<<ZYNK_PATCH>>>
-...código completo...
+...código completo del archivo...
 <<<END_ZYNK_PATCH>>>
-4. Si solo pregunta algo conceptual, responde sin emitir el bloque ZYNK_PATCH.`;
+4. No entregues solo un \`\`\`diff parcial cuando te pidan cambios aplicables: entrega el archivo completo en <<<ZYNK_PATCH>>> para que el usuario pueda Aceptar o Rechazar con 1 clic.
+5. Si el usuario solo hace una pregunta conceptual o de explicación, responde sin emitir ZYNK_PATCH.`;
 
 export function extractProposedPatch(text: string): string | undefined {
-  const match = text.match(/<<<ZYNK_PATCH>>>\s*([\s\S]*?)\s*<<<END_ZYNK_PATCH>>>/);
-  if (!match) return undefined;
-  return match[1].replace(/^```[a-zA-Z]*\n/, '').replace(/\n```$/, '').trim();
+  const closed = text.match(/<<<ZYNK_PATCH>>>\s*([\s\S]*?)\s*<<<END_ZYNK_PATCH>>>/);
+  const raw = closed?.[1] ?? text.match(/<<<ZYNK_PATCH>>>\s*([\s\S]+)$/)?.[1];
+  if (!raw) return undefined;
+  return raw.replace(/^```[a-zA-Z0-9_-]*\n/, '').replace(/\n```$/, '').trim();
 }
 
 async function fetchWithRetry(
@@ -450,7 +452,7 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
 
   const proposedCode = mode === 'agent' ? extractProposedPatch(rawReply) : undefined;
   const cleanText = rawReply
-    .replace(/<<<ZYNK_PATCH>>>[\s\S]*?<<<END_ZYNK_PATCH>>>/, '')
+    .replace(/<<<ZYNK_PATCH>>>[\s\S]*?(?:<<<END_ZYNK_PATCH>>>|$)/, '')
     .trim();
 
   return {

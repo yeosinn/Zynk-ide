@@ -1,9 +1,11 @@
 export interface ErrorDiagnosis {
   id: string;
+  severity?: 'error' | 'tip';
   title: string;
   explanation: string;
   rawError: string;
   autoFixLabel?: string;
+  externalUrl?: { label: string; url: string };
   /** Deterministic patch applied immediately to a file (or command in terminal) */
   autoFix?:
     | { kind: 'prependImport'; filePath: string; line: string }
@@ -37,6 +39,26 @@ export function diagnoseError(params: {
 }): ErrorDiagnosis | null {
   const err = params.rawError.trim();
   if (!err) return null;
+
+  // 0. Missing Node.js / Bun / npm runtime on the machine -> show friendly Tip instead of error
+  if (
+    /No se detect[oó] Bun ni Node\.js|(?:'node'|node)\s+(?:no se reconoce|is not recognized)|node:\s*command not found|(?:'npm'|npm)\s+(?:no se reconoce|is not recognized)|spawn\s+(?:node|npm|bun)\s+ENOENT/i.test(
+      err
+    )
+  ) {
+    return {
+      id: 'diag-tip-node',
+      severity: 'tip',
+      title: 'Tip: Node.js no está instalado en este equipo',
+      explanation:
+        'Para ejecutar scripts JS/TS o usar npm install necesitas tener Node.js (o Bun) instalado. Descarga la versión LTS, instálala y reinicia ZynkIDE.',
+      rawError: err,
+      externalUrl: {
+        label: 'Descargar Node.js (nodejs.org)',
+        url: 'https://nodejs.org/es/download',
+      },
+    };
+  }
 
   // 1. ReferenceError / TS2304: Cannot find name 'X' / 'X is not defined'
   const undefMatch =
@@ -86,17 +108,30 @@ export function diagnoseError(params: {
   if (modMatch) {
     const modName = modMatch[1];
     const isPkg = !modName.startsWith('.') && !modName.startsWith('/');
+    const hasPackageJson = Object.keys(params.workspaceFiles).some((p) =>
+      /(^|[/\\])package\.json$/i.test(p)
+    );
     return {
       id: `diag-mod-${modName}`,
-      title: `Módulo no encontrado: ${modName}`,
+      severity: isPkg ? 'tip' : 'error',
+      title: isPkg
+        ? `Tip: Falta la dependencia "${modName}"`
+        : `Módulo no encontrado: ${modName}`,
       explanation: isPkg
-        ? `El paquete npm '${modName}' no está instalado en node_modules.`
+        ? hasPackageJson
+          ? `Falta el paquete '${modName}' en node_modules (normal si aún no has ejecutado npm install en este proyecto).`
+          : `El paquete npm '${modName}' no está instalado en node_modules.`
         : `La ruta relativa '${modName}' no apunta a ningún archivo existente.`,
       rawError: err,
       ...(isPkg
         ? {
-            autoFixLabel: `Instalar ${modName} (npm install)`,
-            autoFix: { kind: 'terminalCmd', command: `npm install ${modName}` },
+            autoFixLabel: hasPackageJson
+              ? 'Instalar dependencias (npm install)'
+              : `Instalar ${modName} (npm install)`,
+            autoFix: {
+              kind: 'terminalCmd',
+              command: hasPackageJson ? 'npm install' : `npm install ${modName}`,
+            },
           }
         : {}),
     };

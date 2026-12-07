@@ -8,6 +8,7 @@ import {
   EyeOff,
   GitBranch,
   Globe,
+  Lightbulb,
   Palette,
   RefreshCw,
   Save,
@@ -19,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LanguageCode } from '@zynkide/shared';
+import { isTauriEnvironment } from '../core/bridge';
 import { LANGUAGE_LABELS, useT } from '../core/i18n';
 import { languageFromFilename } from '../core/monacoSetup';
 import { useZynkStore } from '../core/store';
@@ -388,10 +390,23 @@ export function StatusBar() {
           {theme.name}
         </button>
 
-        <span className="hidden items-center gap-1 sm:flex">
-          <Terminal className="h-3 w-3" />
-          {appInfo?.runtime ?? 'local'}
-        </span>
+        {isTauriEnvironment() && appInfo && !appInfo.runtime ? (
+          <a
+            href="https://nodejs.org/es/download"
+            target="_blank"
+            rel="noreferrer"
+            className="hidden items-center gap-1 text-amber-300 hover:underline sm:flex"
+            title="Tip: Instala Node.js (nodejs.org) para ejecutar scripts y librerías npm"
+          >
+            <Lightbulb className="h-3 w-3" />
+            Tip: Sin Node.js
+          </a>
+        ) : (
+          <span className="hidden items-center gap-1 sm:flex">
+            <Terminal className="h-3 w-3" />
+            {appInfo?.runtime ?? 'local'}
+          </span>
+        )}
 
         <button
           onClick={() => setView('social')}

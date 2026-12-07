@@ -283,30 +283,69 @@ export function App() {
       {/* Boot Splash Screen while desktop/web runtime hydrates */}
       {!runtimeBooted && (
         <div
-          className="fixed inset-0 z-[95] flex flex-col items-center justify-center gap-5 select-none"
+          className="fixed inset-0 z-[95] flex flex-col items-center justify-center overflow-hidden px-6 select-none"
           style={{
             background:
-              'radial-gradient(ellipse at 50% 38%, rgba(99, 102, 241, 0.16), var(--bg-canvas) 68%)',
+              'radial-gradient(ellipse 65% 50% at 50% 35%, rgba(99, 102, 241, 0.22), rgba(16, 185, 129, 0.05) 45%, var(--bg-canvas) 75%)',
           }}
         >
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-indigo-500/35 bg-indigo-500/10 shadow-lg shadow-indigo-500/15">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" className="text-indigo-400">
-                <rect x="2.5" y="2.5" width="19" height="19" rx="4" stroke="currentColor" strokeWidth="1.75" opacity="0.45" />
-                <path d="M7.5 8H16.5L8 16H16.5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Ambient radial dot backdrop */}
+          <div
+            className="pointer-events-none absolute inset-0 opacity-30"
+            style={{
+              backgroundImage:
+                'radial-gradient(rgba(148, 163, 184, 0.24) 1px, transparent 1px)',
+              backgroundSize: '24px 24px',
+              maskImage: 'radial-gradient(ellipse at center, black 25%, transparent 72%)',
+              WebkitMaskImage: 'radial-gradient(ellipse at center, black 25%, transparent 72%)',
+            }}
+          />
+
+          <div className="relative flex flex-col items-center gap-6">
+            <div className="animate-zynk-float relative flex h-16 w-16 items-center justify-center rounded-2xl border border-indigo-400/35 bg-gradient-to-br from-indigo-500/20 via-indigo-500/10 to-emerald-500/10 shadow-[0_0_55px_rgba(99,102,241,0.28)] backdrop-blur-md">
+              <div className="pointer-events-none absolute -inset-1 rounded-2xl border border-indigo-400/20 blur-[2px]" />
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" className="relative text-indigo-300">
+                <rect x="2.5" y="2.5" width="19" height="19" rx="4.5" stroke="currentColor" strokeWidth="1.6" opacity="0.45" />
+                <path d="M7.5 8H16.5L8 16H16.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </div>
-            <div>
-              <div className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                ZynkIDE
+
+            <div className="space-y-1 text-center">
+              <div className="flex items-center justify-center gap-2">
+                <h1 className="bg-gradient-to-r from-[var(--text-primary)] via-[var(--text-primary)] to-indigo-400 bg-clip-text text-2xl font-bold tracking-tight text-transparent">
+                  ZynkIDE
+                </h1>
+                <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-200">
+                  v0.4.2
+                </span>
               </div>
-              <div className="text-[11px] text-[var(--text-muted)]">Open Source · Native Rust & Monaco</div>
+              <p className="text-[11.5px] text-[var(--text-muted)]">
+                Native Rust · Monaco IntelliSense · AI Agent
+              </p>
+            </div>
+
+            <div className="flex w-64 flex-col items-center gap-2.5">
+              <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/[0.06] bg-white/[0.04] p-[1px]">
+                <div className="animate-zynk-shimmer h-full w-2/5 rounded-full bg-gradient-to-r from-indigo-500 via-sky-400 to-emerald-400 shadow-[0_0_12px_rgba(99,102,241,0.65)]" />
+              </div>
+              <p className="text-xs font-medium text-[var(--text-secondary)]">{t.loadingBoot}</p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+              {['Rust Core', 'Monaco LSP', 'SSH Multiplexed', 'Groq & Local IA'].map((pill) => (
+                <span
+                  key={pill}
+                  className="rounded-full border px-2.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]"
+                  style={{
+                    borderColor: 'var(--border-hairline)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.025)',
+                  }}
+                >
+                  {pill}
+                </span>
+              ))}
             </div>
           </div>
-          <div className="h-1 w-48 overflow-hidden rounded-full bg-white/[0.06]">
-            <div className="h-full w-1/2 animate-pulse rounded-full bg-indigo-500" />
-          </div>
-          <p className="text-xs text-[var(--text-secondary)]">{t.loadingBoot}</p>
         </div>
       )}
 

@@ -165,3 +165,30 @@ html.light .context-view.monaco-menu-container {
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45) !important;
   overflow: hidden !important;
 }
+
+@keyframes zynk-shimmer {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes zynk-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-zynk-shimmer {
+  animation: zynk-shimmer 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-zynk-float {
+  animation: zynk-float 3.2s ease-in-out infinite;
+}

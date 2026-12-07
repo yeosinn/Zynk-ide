@@ -487,7 +487,7 @@ interface ZynkStore {
   clearAiRepairRequest: () => void;
   commitWorkspaceGit: (message: string) => Promise<void>;
   toggleEditorRightPanel: () => void;
-  applyAiPatchToWorkspace: (newCode: string) => Promise<void>;
+  applyAiPatchToWorkspace: (newCode: string, targetFilePath?: string) => Promise<void>;
   rollbackLastAiPatch: () => Promise<void>;
   toggleSkillActive: (skillName: string) => void;
 
@@ -2223,8 +2223,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       '';
     const fileLabel = s.workspaceActiveFile?.split(/[/\\]/).pop() ?? 'archivo activo';
     const prompt = raw
-      ? `Analiza y repara este error en ${fileLabel} proponiendo un Diff directo.`
-      : `Revisa el archivo ${fileLabel} en busca de errores de sintaxis o tipos y propón un Diff limpio.`;
+      ? `Analiza y corrige este error en ${fileLabel}, devolviendo el archivo completo actualizado listo para aplicar.`
+      : `Revisa ${fileLabel} en busca de errores de sintaxis o tipos, corrígelos y devuelve el archivo completo actualizado listo para aplicar.`;
     set({
       view: 'editor',
       pureCodeMode: false,
@@ -2366,26 +2366,22 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       return { editorRightOpen: next };
     }),
 
-  applyAiPatchToWorkspace: async (newCode) => {
+  applyAiPatchToWorkspace: async (newCode, targetFilePath) => {
     const s = get();
-    if (!s.workspaceRoot || !s.workspaceActiveFile) return;
-    const prev = s.workspaceFileContents[s.workspaceActiveFile] ?? '';
+    const targetPath = targetFilePath ?? s.workspaceActiveFile;
+    if (!targetPath) return;
+    const prev = s.workspaceFileContents[targetPath] ?? '';
     try {
-      await saveAiCheckpoint(s.workspaceRoot, s.workspaceActiveFile, prev);
-      void tmSaveSnapshot(s.workspaceRoot, s.workspaceActiveFile, prev, 'antes de parche IA');
-      await writeWorkspaceFile(s.workspaceRoot, s.workspaceActiveFile, newCode);
-      set((state) => ({
-        lastAiRollback: { filePath: s.workspaceActiveFile!, previousContent: prev },
-        workspaceFileContents: {
-          ...state.workspaceFileContents,
-          [s.workspaceActiveFile!]: newCode,
-        },
-        workspaceSavedContents: {
-          ...state.workspaceSavedContents,
-          [s.workspaceActiveFile!]: newCode,
-        },
-      }));
-      get().pushToast('success', 'Parche aplicado (Checkpoint guardado)');
+      if (s.workspaceRoot && !targetPath.startsWith('ssh://')) {
+        await saveAiCheckpoint(s.workspaceRoot, targetPath, prev);
+        void tmSaveSnapshot(s.workspaceRoot, targetPath, prev, 'antes de parche IA');
+      }
+      set({
+        lastAiRollback: { filePath: targetPath, previousContent: prev },
+      });
+      s.updateWorkspaceFileContent(newCode, targetPath);
+      await s.saveFileByPath(targetPath, false);
+      get().pushToast('success', 'Cambio aceptado y aplicado');
     } catch (err) {
       get().pushToast('error', String(err));
     }
@@ -2393,15 +2389,12 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
   rollbackLastAiPatch: async () => {
     const s = get();
-    if (!s.workspaceRoot || !s.lastAiRollback) return;
+    if (!s.lastAiRollback) return;
     const { filePath, previousContent } = s.lastAiRollback;
-    await writeWorkspaceFile(s.workspaceRoot, filePath, previousContent);
-    set((state) => ({
-      lastAiRollback: null,
-      workspaceFileContents: { ...state.workspaceFileContents, [filePath]: previousContent },
-      workspaceSavedContents: { ...state.workspaceSavedContents, [filePath]: previousContent },
-    }));
-    get().pushToast('info', 'Último parche IA revertido');
+    s.updateWorkspaceFileContent(previousContent, filePath);
+    await s.saveFileByPath(filePath, false);
+    set({ lastAiRollback: null });
+    get().pushToast('info', 'Último cambio IA revertido');
   },
 
   toggleSkillActive: (skillName) =>

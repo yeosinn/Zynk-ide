@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   Columns2,
+  ExternalLink,
   EyeOff,
   FilePlus,
   FileSearch,
@@ -15,6 +16,7 @@ import {
   FolderPlus,
   GitFork,
   Globe,
+  Lightbulb,
   ListTree,
   Loader2,
   PanelLeft,
@@ -414,6 +416,7 @@ export function EditorView({
     workspaceCollabRoomId,
     serverUrl,
     currentUser,
+    appInfo,
     lspServers,
     setIdeSidebarTab,
     setSidebarWidth,
@@ -478,6 +481,7 @@ export function EditorView({
   const [liveSharePopover, setLiveSharePopover] = useState(false);
   const [symbolsOpen, setSymbolsOpen] = useState(false);
   const [symbols, setSymbols] = useState<LspSymbolInfo[]>([]);
+  const [nodeTipDismissed, setNodeTipDismissed] = useState(false);
 
   useEffect(() => {
     const el = sidebarRef.current;
@@ -1490,6 +1494,44 @@ export function EditorView({
           </div>
 
           {!gitDiffPreview && workspaceActiveFile && isHttpFile && <HttpClientBanner content={activeCode} />}
+          {!nodeTipDismissed &&
+            isTauriEnvironment() &&
+            appInfo &&
+            !appInfo.runtime &&
+            workspaceScripts.some((s) => s.source === 'npm') && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]"
+                style={{
+                  backgroundColor: 'rgba(245, 158, 11, 0.08)',
+                  borderColor: 'rgba(245, 158, 11, 0.28)',
+                }}
+              >
+                <div className="flex items-center gap-2 text-amber-200">
+                  <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span>
+                    <strong>Tip:</strong> No tienes Node.js instalado en este equipo; por eso no puedes ejecutar scripts npm o ves avisos en imports como <code>react</code>.
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href="https://nodejs.org/es/download"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1 rounded bg-amber-600/90 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-amber-500"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Instalar Node.js
+                  </a>
+                  <button
+                    onClick={() => setNodeTipDismissed(true)}
+                    className="rounded p-0.5 text-amber-200/70 hover:text-amber-100"
+                    title="Ocultar tip"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
 
           <div
             ref={splitContainerRef}

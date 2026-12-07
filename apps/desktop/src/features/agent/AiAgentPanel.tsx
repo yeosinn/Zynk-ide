@@ -1,11 +1,28 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
 import type { AiImageAttachment, WorkspaceTreeEntry } from '@zynkide/shared';
-import { Check, EyeOff, ImagePlus, Paperclip, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, EyeOff, FileCode2, ImagePlus, Paperclip, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react';
 import { runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
 import { readWorkspaceFile } from '../../core/bridge';
 import { useT } from '../../core/i18n';
 import { useZynkStore } from '../../core/store';
+import { MarkdownContent } from '../../components/MarkdownContent';
 import { ZynkDiffViewer } from '../../components/ZynkMonacoEditor';
+
+function countDiffStats(original: string, modified: string): { added: number; removed: number } {
+  const a = original.split(/\r?\n/);
+  const b = modified.split(/\r?\n/);
+  const countsA = new Map<string, number>();
+  for (const l of a) countsA.set(l, (countsA.get(l) ?? 0) + 1);
+  let common = 0;
+  for (const l of b) {
+    const c = countsA.get(l) ?? 0;
+    if (c > 0) {
+      common++;
+      countsA.set(l, c - 1);
+    }
+  }
+  return { added: Math.max(0, b.length - common), removed: Math.max(0, a.length - common) };
+}
 
 function flattenWorkspacePaths(entries: WorkspaceTreeEntry[], acc: string[] = []): string[] {
   for (const e of entries) {
@@ -54,6 +71,7 @@ export function AiAgentPanel() {
     setAiPanelWidth,
     toggleEditorRightPanel,
     setPureCodeMode,
+    saveAiConfig,
     applyAiPatchToWorkspace,
     rollbackLastAiPatch,
     clearAiRepairRequest,
@@ -75,6 +93,7 @@ export function AiAgentPanel() {
     original: string;
     modified: string;
   } | null>(null);
+  const [diffExpanded, setDiffExpanded] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   const executePrompt = async (customPrompt?: string, customErr?: string) => {
@@ -82,10 +101,11 @@ export function AiAgentPanel() {
     const errCtx = customErr ?? attachedErrorSnippet ?? undefined;
     if ((!q && images.length === 0 && !errCtx) || busy) return;
 
-    const activeName = workspaceActiveFile
-      ? workspaceActiveFile.split(/[/\\]/).pop() ?? workspaceActiveFile
+    const targetFilePath = workspaceActiveFile;
+    const activeName = targetFilePath
+      ? targetFilePath.split(/[/\\]/).pop() ?? targetFilePath
       : 'contexto-sin-archivo.txt';
-    const code = workspaceActiveFile ? (workspaceFileContents[workspaceActiveFile] ?? '') : '';
+    const code = targetFilePath ? (workspaceFileContents[targetFilePath] ?? '') : '';
     const lastError =
       errCtx ||
       [...consoleEntries]
@@ -145,17 +165,21 @@ export function AiAgentPanel() {
         attachedFiles: loadedExtras,
         images: snapImages,
         activeSkills: workspaceExtensions?.skills.filter((s) => activeSkillNames.includes(s.name)) ?? [],
-        question: q || 'Analiza este error o captura de pantalla y propón un Diff de solución.',
+        question: q || 'Analiza este error o captura de pantalla y corrígelo devolviendo el código listo para aplicar.',
         signal: ctrl.signal,
       });
 
+      if (reply.resolvedModel && reply.resolvedModel !== aiConfig.model) {
+        void saveAiConfig({ ...aiConfig, model: reply.resolvedModel });
+      }
       setMessages((prev) => [...prev, reply]);
-      if (reply.proposedCode && workspaceActiveFile) {
+      if (reply.proposedCode && targetFilePath) {
         setPendingPatch({
-          filename: workspaceActiveFile,
+          filename: targetFilePath,
           original: code,
           modified: reply.proposedCode,
         });
+        setDiffExpanded(false);
       }
     } catch (err) {
       setMessages((prev) => [
@@ -379,46 +403,6 @@ export function AiAgentPanel() {
         </div>
       )}
 
-      {pendingPatch && (
-        <div
-          className="flex h-64 shrink-0 flex-col border-b"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <div
-            className="flex items-center justify-between px-3 py-1.5 text-[11px]"
-            style={{ backgroundColor: 'var(--bg-elevated)' }}
-          >
-            <span className="font-medium text-[var(--text-primary)]">Revisión Diff</span>
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={async () => {
-                  await applyAiPatchToWorkspace(pendingPatch.modified);
-                  setPendingPatch(null);
-                }}
-                className="flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-emerald-500"
-              >
-                <Check className="h-3 w-3" />
-                Aplicar
-              </button>
-              <button
-                onClick={() => setPendingPatch(null)}
-                className="flex items-center gap-1 rounded border border-[var(--border-hairline)] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]"
-              >
-                <X className="h-3 w-3" />
-                Descartar
-              </button>
-            </div>
-          </div>
-          <div className="min-h-0 flex-1">
-            <ZynkDiffViewer
-              filename={pendingPatch.filename}
-              original={pendingPatch.original}
-              modified={pendingPatch.modified}
-            />
-          </div>
-        </div>
-      )}
-
       {/* Chat Log (selectable-text allowed here!) */}
       <div className="selectable-text flex-1 space-y-2.5 overflow-y-auto p-3">
         {messages.length === 0 ? (
@@ -454,10 +438,10 @@ export function AiAgentPanel() {
           messages.map((m, i) => (
             <div
               key={i}
-              className={`space-y-1.5 whitespace-pre-wrap rounded-md px-2.5 py-2 text-xs leading-relaxed ${
+              className={`space-y-1.5 rounded-lg px-3 py-2 text-xs leading-relaxed ${
                 m.role === 'user'
-                  ? 'bg-indigo-500/15 text-[var(--text-primary)]'
-                  : 'border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  ? 'whitespace-pre-wrap bg-indigo-500/15 text-[var(--text-primary)]'
+                  : 'border border-[var(--border-hairline)] bg-white/[0.015] text-[var(--text-secondary)]'
               }`}
             >
               {m.attachedNames && m.attachedNames.length > 0 && (
@@ -481,7 +465,23 @@ export function AiAgentPanel() {
                   ))}
                 </div>
               )}
-              <div>{m.content}</div>
+              {m.role === 'user' ? (
+                <div>{m.content}</div>
+              ) : (
+                <MarkdownContent
+                  content={m.content}
+                  canProposeChange={Boolean(workspaceActiveFile)}
+                  onProposeCode={(nextCode) => {
+                    if (!workspaceActiveFile) return;
+                    setPendingPatch({
+                      filename: workspaceActiveFile,
+                      original: workspaceFileContents[workspaceActiveFile] ?? '',
+                      modified: nextCode,
+                    });
+                    setDiffExpanded(true);
+                  }}
+                />
+              )}
             </div>
           ))
         )}
@@ -518,8 +518,81 @@ export function AiAgentPanel() {
         </div>
       )}
 
-      {/* Composer with Attachments & Screenshots */}
+      {/* Composer with Docked Pending Changes + Attachments & Screenshots */}
       <div className="space-y-2 border-t p-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+        {pendingPatch && (() => {
+          const stats = countDiffStats(pendingPatch.original, pendingPatch.modified);
+          const shortName = pendingPatch.filename.split(/[/\\]/).pop() ?? pendingPatch.filename;
+          return (
+            <div
+              className="overflow-hidden rounded-lg border shadow-md"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'rgba(99, 102, 241, 0.35)',
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 text-[11px]">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                  <span className="truncate font-mono font-medium text-[var(--text-primary)]">
+                    {shortName}
+                  </span>
+                  <span className="rounded bg-emerald-500/15 px-1 font-mono text-[10px] text-emerald-300">
+                    +{stats.added}
+                  </span>
+                  <span className="rounded bg-red-500/15 px-1 font-mono text-[10px] text-red-300">
+                    -{stats.removed}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setDiffExpanded((v) => !v)}
+                    className="flex items-center gap-0.5 rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    title="Ver comparación línea a línea"
+                  >
+                    {diffExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
+                    Diff
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingPatch(null);
+                      setDiffExpanded(false);
+                    }}
+                    className="flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[10.5px] font-medium text-red-300 transition hover:bg-red-500/20"
+                  >
+                    <X className="h-3 w-3" />
+                    Rechazar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await applyAiPatchToWorkspace(pendingPatch.modified, pendingPatch.filename);
+                      setPendingPatch(null);
+                      setDiffExpanded(false);
+                    }}
+                    className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-0.5 text-[10.5px] font-medium text-white transition hover:bg-emerald-500"
+                  >
+                    <Check className="h-3 w-3" />
+                    Aceptar
+                  </button>
+                </div>
+              </div>
+
+              {diffExpanded && (
+                <div className="h-52 border-t" style={{ borderColor: 'var(--border-hairline)' }}>
+                  <ZynkDiffViewer
+                    filename={pendingPatch.filename}
+                    original={pendingPatch.original}
+                    modified={pendingPatch.modified}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })()}
         {(images.length > 0 || attachedPaths.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5">
             {attachedPaths.map((p) => (
