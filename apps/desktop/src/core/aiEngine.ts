@@ -1,0 +1,198 @@
+import type { AiTutorConfig, DiscoveredSkill } from '@zynkide/shared';
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  proposedCode?: string;
+}
+
+const TUTOR_SYSTEM = `Eres el Tutor Socrático de ZynkIDE.
+Reglas:
+1. Responde en español conciso (máx 4-5 líneas).
+2. NUNCA regales el código completo de la solución.
+3. Da pistas conceptuales basadas en el código y error del alumno.`;
+
+const AGENT_SYSTEM = `Eres Zynk Agent, un asistente de ingeniería integrado en ZynkIDE.
+Reglas:
+1. Responde en español claro y directo.
+2. Si el usuario pide modificar o arreglar el archivo activo, explica brevemente el cambio y devuelve el archivo COMPLETO actualizado dentro de estos delimitadores exactos:
+<<<ZYNK_PATCH>>>
+...código completo...
+<<<END_ZYNK_PATCH>>>
+3. Si solo pregunta algo conceptual, responde sin emitir el bloque ZYNK_PATCH.`;
+
+export function extractProposedPatch(text: string): string | undefined {
+  const match = text.match(/<<<ZYNK_PATCH>>>\s*([\s\S]*?)\s*<<<END_ZYNK_PATCH>>>/);
+  if (!match) return undefined;
+  return match[1].replace(/^```[a-zA-Z]*\n/, '').replace(/\n```$/, '').trim();
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  signal?: AbortSignal,
+  retries = 2
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, { ...init, signal });
+      if (res.status !== 429 && res.status < 500) {
+        return res;
+      }
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      if (signal?.aborted) throw new Error('Solicitud cancelada por el usuario');
+      lastErr = err;
+    }
+    if (attempt < retries) {
+      await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+export async function runUnifiedAi(params: {
+  mode: 'tutor' | 'agent';
+  config: AiTutorConfig;
+  filename: string;
+  code: string;
+  lastError?: string;
+  missionSummary?: string;
+  activeSkills?: DiscoveredSkill[];
+  question: string;
+  signal?: AbortSignal;
+}): Promise<AiChatMessage> {
+  const { config, mode, filename, code, lastError, missionSummary, activeSkills, question, signal } =
+    params;
+
+  if (config.provider === 'none') {
+    throw new Error('Configura primero una IA (Ollama, Gemini, Claude u OpenAI) en Ajustes (Ctrl+,).');
+  }
+
+  // Zero-trust guard against accidentally sending .env secrets
+  if (filename.toLowerCase().includes('.env')) {
+    throw new Error('Por seguridad, ZynkIDE bloquea el envío de archivos .env a proveedores externos.');
+  }
+
+  const skillsBlock =
+    activeSkills && activeSkills.length > 0
+      ? `\nSkills activas:\n${activeSkills.map((s) => `- ${s.name}: ${s.preview}`).join('\n')}`
+      : '';
+
+  const systemPrompt = (mode === 'tutor' ? TUTOR_SYSTEM : AGENT_SYSTEM) + skillsBlock;
+  const userPrompt = `Archivo: ${filename}
+${missionSummary ? `Contexto de misión: ${missionSummary}\n` : ''}Código actual:
+\`\`\`
+${code.slice(0, 8000)}
+\`\`\`
+${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petición: ${question}`;
+
+  let rawReply = '';
+
+  if (config.provider === 'ollama') {
+    const base = (config.baseUrl || 'http://localhost:11434').replace(/\/+$/, '');
+    const res = await fetchWithRetry(
+      `${base}/api/chat`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: config.model || 'qwen2.5-coder:7b',
+          stream: false,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      },
+      signal
+    );
+    if (!res.ok) throw new Error(`Ollama respondió HTTP ${res.status}`);
+    const data = (await res.json()) as { message?: { content?: string } };
+    rawReply = data.message?.content?.trim() || 'Sin respuesta';
+  } else if (config.provider === 'gemini') {
+    if (!config.apiKey) throw new Error('Falta tu API Key de Gemini en Ajustes.');
+    const model = config.model || 'gemini-2.5-flash';
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+    const res = await fetchWithRetry(
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        }),
+      },
+      signal
+    );
+    if (!res.ok) throw new Error(`Gemini respondió HTTP ${res.status}`);
+    const data = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    rawReply = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'Sin respuesta';
+  } else if (config.provider === 'claude') {
+    if (!config.apiKey) throw new Error('Falta tu API Key de Anthropic Claude en Ajustes.');
+    const res = await fetchWithRetry(
+      'https://api.anthropic.com/v1/messages',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': config.apiKey,
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+        body: JSON.stringify({
+          model: config.model || 'claude-3-5-sonnet-latest',
+          max_tokens: 2048,
+          system: systemPrompt,
+          messages: [{ role: 'user', content: userPrompt }],
+        }),
+      },
+      signal
+    );
+    if (!res.ok) throw new Error(`Claude respondió HTTP ${res.status}`);
+    const data = (await res.json()) as { content?: { text?: string }[] };
+    rawReply = data.content?.[0]?.text?.trim() || 'Sin respuesta';
+  } else {
+    if (!config.apiKey) throw new Error('Falta tu API Key en Ajustes.');
+    const base = (config.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const res = await fetchWithRetry(
+      `${base}/chat/completions`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: config.model || 'gpt-4o-mini',
+          temperature: 0.25,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      },
+      signal
+    );
+    if (!res.ok) throw new Error(`Proveedor IA respondió HTTP ${res.status}`);
+    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    rawReply = data.choices?.[0]?.message?.content?.trim() || 'Sin respuesta';
+  }
+
+  const proposedCode = mode === 'agent' ? extractProposedPatch(rawReply) : undefined;
+  const cleanText = rawReply
+    .replace(/<<<ZYNK_PATCH>>>[\s\S]*?<<<END_ZYNK_PATCH>>>/, '')
+    .trim();
+
+  return {
+    role: 'assistant',
+    content: cleanText || (proposedCode ? 'He preparado una propuesta de cambios. Revísala en el Diff.' : rawReply),
+    proposedCode,
+  };
+}

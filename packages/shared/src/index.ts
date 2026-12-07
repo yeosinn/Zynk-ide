@@ -1,0 +1,170 @@
+export type MissionType =
+  | 'coding_challenge'
+  | 'bug_hunt'
+  | 'visual_logic'
+  | 'audit_ai';
+
+export interface MissionTestCase {
+  id: string;
+  label: string;
+  passed: boolean;
+  error?: string;
+}
+
+export interface MissionFile {
+  name: string;
+  language: 'typescript' | 'javascript' | 'json' | 'markdown';
+  content: string;
+  readOnly?: boolean;
+}
+
+export interface PredictQuestion {
+  snippet: string;
+  options: string[];
+  answerIndex: number;
+  explanation: string;
+}
+
+export interface FlowNodeDef {
+  id: string;
+  label: string;
+  kind: 'input' | 'branch' | 'action';
+  x: number;
+  y: number;
+  codeHint?: string;
+}
+
+export interface FlowEdgeDef {
+  id: string;
+  source: string;
+  target: string;
+  label?: string;
+}
+
+export interface MissionDefinition {
+  id: string;
+  trackId: string;
+  order: number;
+  type: MissionType;
+  title: string;
+  estimatedMinutes: number;
+  conceptSummaryMd: string;
+  predictQuestion?: PredictQuestion;
+  files: MissionFile[];
+  testsSummary: { id: string; label: string }[];
+  hints: string[];
+}
+
+export interface TrackSummary {
+  id: string;
+  order: number;
+  title: string;
+  subtitle: string;
+  totalMissions: number;
+  completedMissions: number;
+}
+
+export interface ConsoleEntry {
+  id: string;
+  level: 'stdout' | 'stderr' | 'system' | 'pass' | 'fail';
+  text: string;
+  timestamp: string;
+}
+
+export interface WorkspaceTreeEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  children: WorkspaceTreeEntry[];
+}
+
+export interface GitSummary {
+  isRepo: boolean;
+  branch: string;
+  changedFiles: number;
+  summaryLines: string[];
+}
+
+export interface ServerUser {
+  id: string;
+  username: string;
+  email: string;
+  display_name: string;
+  friend_code: string;
+  xp: number;
+  current_streak: number;
+}
+
+export interface FriendRecord {
+  friendship_id: string;
+  status: 'pending' | 'accepted';
+  requester_id: string;
+  friend_user_id: string;
+  username: string;
+  display_name: string;
+  friend_code: string;
+  xp: number;
+  current_streak: number;
+}
+
+export interface PresenceUser {
+  userId: string;
+  username: string;
+  status: string;
+  missionId?: string;
+  missionTitle?: string;
+}
+
+export interface AchievementItem {
+  key: string;
+  name: string;
+  description: string;
+  unlocked: boolean;
+  unlockedAt: string | null;
+}
+
+export interface SharedSnippetSummary {
+  slug: string;
+  title: string;
+  mission_id: string | null;
+  created_at: string;
+  username: string;
+  display_name: string;
+}
+
+export interface SharedSnippetDetail {
+  slug: string;
+  title: string;
+  mission_id: string | null;
+  files_json: { name: string; content: string }[];
+  views: number;
+  created_at: string;
+  author: { username: string; display_name: string } | null;
+}
+
+export interface FriendSolution {
+  username: string;
+  display_name: string;
+  best_code: string;
+  completed_at: string;
+}
+
+export interface AiTutorConfig {
+  provider: 'none' | 'ollama' | 'gemini' | 'claude' | 'openai_compatible';
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+export interface DiscoveredSkill {
+  name: string;
+  path: string;
+  source: string;
+  preview: string;
+}
+
+export interface WorkspaceExtensionsScan {
+  skills: DiscoveredSkill[];
+  rulesFiles: string[];
+  mcpConfigRaw: string | null;
+}

@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  desktop-frontend-and-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install desktop & shared deps
+        run: npm ci
+      - name: Build desktop frontend
+        run: npm --workspace=apps/desktop run build
+      - name: Install & build server
+        working-directory: apps/server
+        run: |
+          npm ci
+          npm run build
+
+  tauri-rust-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend deps for tauri-build
+        run: npm ci
+      - name: Build frontend dist
+        run: npm --workspace=apps/desktop run build
+      - name: Cargo check
+        working-directory: apps/desktop/src-tauri
+        run: cargo check

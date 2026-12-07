@@ -1,0 +1,232 @@
+import { useEffect, useState } from 'react';
+import {
+  Copy,
+  FlaskConical,
+  Minus,
+  Play,
+  Save,
+  Search,
+  Square,
+  X,
+} from 'lucide-react';
+import { isTauriEnvironment } from '../core/bridge';
+import { useZynkStore } from '../core/store';
+
+export function TitleBar() {
+  const {
+    view,
+    isRunning,
+    workspaceRoot,
+    workspaceActiveFile,
+    workspaceFileContents,
+    workspaceSavedContents,
+    setCommandPaletteOpen,
+    runCurrentMissionCode,
+    runCurrentMissionTests,
+    runCurrentWorkspaceFile,
+    saveCurrentWorkspaceFile,
+    getActiveMission,
+  } = useZynkStore();
+
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    let unlisten: (() => void) | undefined;
+
+    (async () => {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      const win = getCurrentWindow();
+      setMaximized(await win.isMaximized());
+      unlisten = await win.onResized(async () => {
+        setMaximized(await win.isMaximized());
+      });
+    })();
+
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const handleMinimize = async () => {
+    if (!isTauriEnvironment()) return;
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().minimize();
+  };
+
+  const handleToggleMaximize = async () => {
+    if (!isTauriEnvironment()) return;
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    const win = getCurrentWindow();
+    await win.toggleMaximize();
+    setMaximized(await win.isMaximized());
+  };
+
+  const handleClose = async () => {
+    if (!isTauriEnvironment()) return;
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().close();
+  };
+
+  const mission = getActiveMission();
+  const folderName = workspaceRoot ? workspaceRoot.split(/[/\\]/).pop() : null;
+  const activeFileName = workspaceActiveFile
+    ? workspaceActiveFile.split(/[/\\]/).pop()
+    : null;
+  const isWorkspaceDirty = Boolean(
+    workspaceActiveFile &&
+      workspaceFileContents[workspaceActiveFile] !== workspaceSavedContents[workspaceActiveFile]
+  );
+
+  return (
+    <header
+      data-tauri-drag-region
+      className="flex h-9 shrink-0 items-center justify-between border-b pl-3 pr-0"
+      style={{
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: 'var(--border-hairline)',
+      }}
+    >
+      {/* Left: Brand Mark + Breadcrumb */}
+      <div data-tauri-drag-region className="flex min-w-0 items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            className="shrink-0 text-indigo-400"
+          >
+            <rect
+              x="2.5"
+              y="2.5"
+              width="19"
+              height="19"
+              rx="4"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              opacity="0.45"
+            />
+            <path
+              d="M7.5 8H16.5L8 16H16.5"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span className="text-xs font-semibold tracking-tight text-[var(--text-primary)]">
+            ZynkIDE
+          </span>
+        </div>
+
+        <span className="text-[var(--text-muted)]">/</span>
+
+        <span className="truncate text-[11.5px] text-[var(--text-secondary)]">
+          {view === 'home' && 'Inicio'}
+          {view === 'extensions' && 'Temas & Skills'}
+          {view === 'social' && 'Amigos & Logros'}
+          {view === 'studio' && `Academia · ${mission.title}`}
+          {view === 'editor' &&
+            (folderName
+              ? `${folderName}${activeFileName ? ` / ${activeFileName}` : ''}`
+              : 'Editor Local')}
+        </span>
+      </div>
+
+      {/* Center: Sleek Command Search Trigger */}
+      <button
+        onClick={() => setCommandPaletteOpen(true)}
+        className="hidden h-6 w-80 items-center justify-between rounded-md border px-2.5 text-[11px] text-[var(--text-muted)] transition hover:border-indigo-500/40 hover:text-[var(--text-secondary)] md:flex"
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          borderColor: 'var(--border-hairline)',
+        }}
+      >
+        <span className="flex items-center gap-1.5">
+          <Search className="h-3 w-3" />
+          Buscar misión, archivo o comando...
+        </span>
+        <kbd className="font-mono text-[10px] opacity-75">Ctrl+K</kbd>
+      </button>
+
+      {/* Right: Contextual Actions + Native-style Window Controls */}
+      <div className="flex h-full items-center">
+        {view === 'studio' && (
+          <div className="mr-2 flex items-center gap-1">
+            <button
+              onClick={() => void runCurrentMissionCode()}
+              disabled={isRunning}
+              className="flex h-6 items-center gap-1.5 rounded px-2 text-[11px] text-[var(--text-secondary)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)] disabled:opacity-40"
+              title="Ejecutar (Ctrl+Enter)"
+            >
+              <Play className="h-3 w-3 text-emerald-400" />
+              Run
+            </button>
+            <button
+              onClick={() => void runCurrentMissionTests()}
+              disabled={isRunning}
+              className="flex h-6 items-center gap-1.5 rounded bg-indigo-600/90 px-2.5 text-[11px] font-medium text-white transition hover:bg-indigo-500 disabled:opacity-40"
+            >
+              <FlaskConical className="h-3 w-3" />
+              Test
+            </button>
+          </div>
+        )}
+
+        {view === 'editor' && workspaceActiveFile && (
+          <div className="mr-2 flex items-center gap-1">
+            <button
+              onClick={() => void saveCurrentWorkspaceFile()}
+              className={`flex h-6 items-center gap-1 rounded px-2 text-[11px] transition hover:bg-white/[0.06] ${
+                isWorkspaceDirty ? 'text-amber-400' : 'text-[var(--text-muted)]'
+              }`}
+              title="Guardar (Ctrl+S)"
+            >
+              <Save className="h-3 w-3" />
+              {isWorkspaceDirty ? 'Guardar' : 'Guardado'}
+            </button>
+            <button
+              onClick={() => void runCurrentWorkspaceFile()}
+              disabled={isRunning}
+              className="flex h-6 items-center gap-1.5 rounded bg-indigo-600/90 px-2.5 text-[11px] font-medium text-white transition hover:bg-indigo-500 disabled:opacity-40"
+              title="Ejecutar archivo (Ctrl+Enter)"
+            >
+              <Play className="h-3 w-3" />
+              Run
+            </button>
+          </div>
+        )}
+
+        {/* Custom Window Controls */}
+        <div className="flex h-full items-center border-l" style={{ borderColor: 'var(--border-hairline)' }}>
+          <button
+            onClick={() => void handleMinimize()}
+            className="flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+            aria-label="Minimizar"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={() => void handleToggleMaximize()}
+            className="flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+            aria-label="Maximizar"
+          >
+            {maximized ? (
+              <Copy className="h-3 w-3" />
+            ) : (
+              <Square className="h-3 w-3" />
+            )}
+          </button>
+          <button
+            onClick={() => void handleClose()}
+            className="flex h-full w-10 items-center justify-center text-[var(--text-muted)] transition hover:bg-red-500/80 hover:text-white"
+            aria-label="Cerrar"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}

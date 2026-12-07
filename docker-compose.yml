@@ -1,0 +1,69 @@
+services:
+  # ide.zynkapp.es -> http://localhost:4242
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        VITE_API_URL: ${PUBLIC_API_URL:-https://apide.zynkapp.es}
+    container_name: zynkide-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-4242}:80"
+    depends_on:
+      - api
+    networks:
+      - zynkide-internal
+
+  # apide.zynkapp.es -> http://localhost:4343
+  api:
+    build:
+      context: ./apps/server
+      dockerfile: Dockerfile
+    container_name: zynkide-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${API_PORT:-4343}:4000"
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-zynkide}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-zynkide}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://ide.zynkapp.es,http://localhost:4242,http://localhost:1420,http://tauri.localhost,https://tauri.localhost}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - zynkide-internal
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: zynkide-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-zynkide}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-zynkide}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zynkide} -d ${POSTGRES_DB:-zynkide}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - zynkide-internal
+
+volumes:
+  postgres_data:
+
+networks:
+  zynkide-internal:
+    driver: bridge
