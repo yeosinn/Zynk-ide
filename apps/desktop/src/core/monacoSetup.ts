@@ -60,6 +60,53 @@ export function registerMonacoTheme(theme: ZynkThemeDefinition) {
   });
 }
 
+const BASE_WORKSPACE_ASSETS_DTS = `
+declare module '*.css' { const classes: Record<string, string>; export default classes; }
+declare module '*.scss' { const classes: Record<string, string>; export default classes; }
+declare module '*.sass' { const classes: Record<string, string>; export default classes; }
+declare module '*.less' { const classes: Record<string, string>; export default classes; }
+declare module '*.svg' { const src: string; export default src; }
+declare module '*.png' { const src: string; export default src; }
+declare module '*.jpg' { const src: string; export default src; }
+declare module '*.jpeg' { const src: string; export default src; }
+declare module '*.webp' { const src: string; export default src; }
+declare module '*.gif' { const src: string; export default src; }
+declare module '*.json' { const data: any; export default data; }
+`;
+
+const REACT_FALLBACK_DTS = `
+declare module 'react' {
+  export type ReactNode = any;
+  export type FC<P = any> = (props: P) => any;
+  export type ComponentType<P = any> = FC<P>;
+  export function useState<T = any>(init: T | (() => T)): [T, (v: T | ((prev: T) => T)) => void];
+  export function useEffect(effect: () => void | (() => void), deps?: readonly any[]): void;
+  export function useRef<T = any>(init: T): { current: T };
+  export function useMemo<T = any>(factory: () => T, deps?: readonly any[]): T;
+  export function useCallback<T extends (...args: any[]) => any>(fn: T, deps?: readonly any[]): T;
+  export function useContext<T = any>(ctx: any): T;
+  export function createContext<T = any>(val: T): any;
+  export const Fragment: any;
+  const React: any;
+  export default React;
+}
+declare module 'react/jsx-runtime' {
+  export const Fragment: any;
+  export function jsx(type: any, props: any, key?: any): any;
+  export function jsxs(type: any, props: any, key?: any): any;
+}
+declare module 'react-dom/client' {
+  export function createRoot(container: Element | DocumentFragment): { render(node: any): void; unmount(): void };
+}
+declare global {
+  namespace JSX {
+    interface IntrinsicElements {
+      [elemName: string]: any;
+    }
+  }
+}
+`;
+
 export function initMonacoEnvironment() {
   if (configured) return;
   configured = true;
@@ -83,14 +130,16 @@ export function initMonacoEnvironment() {
     moduleResolution: ts.ModuleResolutionKind.NodeJs,
     module: ts.ModuleKind.ESNext,
     jsx: ts.JsxEmit.ReactJSX,
+    baseUrl: 'file:///workspace',
     allowJs: true,
     checkJs: false,
     noEmit: true,
     strict: false,
     esModuleInterop: true,
+    skipLibCheck: true,
   };
   ts.javascriptDefaults.setCompilerOptions(compilerOpts);
-  ts.typescriptDefaults.setCompilerOptions({ ...compilerOpts, strict: true });
+  ts.typescriptDefaults.setCompilerOptions({ ...compilerOpts, strict: false });
 
   ts.javascriptDefaults.setDiagnosticsOptions({
     noSemanticValidation: false,
@@ -127,8 +176,73 @@ export function monacoModelPath(workspaceRoot: string | null, filePath: string):
  */
 export function syncWorkspaceContextToMonaco(files: WorkspaceContextFile[]) {
   const ts = monaco.typescript;
+  const hasRealReactDts = files.some((f) => f.path.includes('@types/react/index.d.ts'));
+
+  // Apply tsconfig.json paths aliases (e.g. @/* -> src/*) if present
+  const tsconfigFile = files.find((f) => f.path.toLowerCase() === 'tsconfig.json');
+  let customPaths: Record<string, string[]> = { '@/*': ['src/*'] };
+  if (tsconfigFile) {
+    try {
+      const parsed = parseJsonc(tsconfigFile.content) as {
+        compilerOptions?: { paths?: Record<string, string[]> };
+      };
+      if (parsed?.compilerOptions?.paths) {
+        customPaths = { ...customPaths, ...parsed.compilerOptions.paths };
+      }
+    } catch {
+      // ignore invalid tsconfig
+    }
+  }
+
+  const nextOpts: monaco.typescript.CompilerOptions = {
+    target: ts.ScriptTarget.ES2020,
+    allowNonTsExtensions: true,
+    moduleResolution: ts.ModuleResolutionKind.NodeJs,
+    module: ts.ModuleKind.ESNext,
+    jsx: ts.JsxEmit.ReactJSX,
+    baseUrl: 'file:///workspace',
+    paths: customPaths,
+    allowJs: true,
+    checkJs: false,
+    noEmit: true,
+    strict: false,
+    esModuleInterop: true,
+    skipLibCheck: true,
+  };
+  ts.javascriptDefaults.setCompilerOptions(nextOpts);
+  ts.typescriptDefaults.setCompilerOptions(nextOpts);
+
+  // Ambient declarations for dependencies listed in package.json (for repos without node_modules/@types)
+  const ambientDecls: string[] = [BASE_WORKSPACE_ASSETS_DTS];
+  if (!hasRealReactDts) {
+    ambientDecls.push(REACT_FALLBACK_DTS);
+  }
+  const pkgFile = files.find((f) => f.path.toLowerCase() === 'package.json');
+  if (pkgFile) {
+    try {
+      const pkg = JSON.parse(pkgFile.content) as {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+        peerDependencies?: Record<string, string>;
+      };
+      const pkgs = new Set<string>([
+        ...Object.keys(pkg.dependencies ?? {}),
+        ...Object.keys(pkg.devDependencies ?? {}),
+        ...Object.keys(pkg.peerDependencies ?? {}),
+      ]);
+      for (const name of pkgs) {
+        if (name.startsWith('@types/')) continue;
+        if ((name === 'react' || name === 'react-dom') && hasRealReactDts) continue;
+        ambientDecls.push(`declare module '${name}';\ndeclare module '${name}/*';`);
+      }
+    } catch {
+      // ignore invalid package.json
+    }
+  }
+
   const libs = [
     { content: NODE_GLOBALS_DTS, filePath: 'file:///zynk-node-globals.d.ts' },
+    { content: ambientDecls.join('\n'), filePath: 'file:///zynk-workspace-deps.d.ts' },
     ...files
       .filter((f) => /\.(ts|tsx|js|jsx|mjs|d\.ts)$/i.test(f.path))
       .map((f) => ({

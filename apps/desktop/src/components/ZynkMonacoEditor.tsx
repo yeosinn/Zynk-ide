@@ -1,9 +1,22 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Editor, { DiffEditor, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
+import {
+  BookOpen,
+  Clipboard,
+  Copy,
+  Edit3,
+  FileSearch,
+  Scissors,
+  Sparkles,
+  Terminal,
+  Wand2,
+} from 'lucide-react';
 import { initMonacoEnvironment, languageFromFilename, monacoModelPath } from '../core/monacoSetup';
 import type { YjsCollabSession } from '../core/apiClient';
+import { useT } from '../core/i18n';
 import { useZynkStore } from '../core/store';
+import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './ContextMenu';
 
 initMonacoEnvironment();
 
@@ -75,6 +88,10 @@ export function ZynkMonacoEditor({
   const setCursorPosition = useZynkStore((s) => s.setCursorPosition);
   const setDiagnostics = useZynkStore((s) => s.setDiagnostics);
   const saveFileByPath = useZynkStore((s) => s.saveFileByPath);
+  const t = useT();
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const actionDisposablesRef = useRef<monaco.IDisposable[]>([]);
 
@@ -110,6 +127,127 @@ export function ZynkMonacoEditor({
       setCursorPosition(e.position.lineNumber, e.position.column);
     });
 
+    const ctxSub = editor.onContextMenu((e) => {
+      e.event.preventDefault();
+      e.event.stopPropagation();
+      const labels = tRef.current;
+      const storeState = useZynkStore.getState();
+      const sel = editor.getSelection();
+      const model = editor.getModel();
+      const selectedText = sel && model ? model.getValueInRange(sel) : '';
+
+      const items: ContextMenuItem[] = [
+        {
+          id: 'ed-def',
+          label: labels.ctxGoDef,
+          hint: 'F12',
+          icon: BookOpen,
+          onClick: () => void editor.getAction('editor.action.revealDefinition')?.run(),
+        },
+        {
+          id: 'ed-refs',
+          label: labels.ctxRefs,
+          hint: 'Shift+F12',
+          icon: FileSearch,
+          onClick: () => void editor.getAction('editor.action.goToReferences')?.run(),
+        },
+        {
+          id: 'ed-rename',
+          label: labels.ctxRename,
+          hint: 'F2',
+          icon: Edit3,
+          onClick: () => void editor.getAction('editor.action.rename')?.run(),
+        },
+        ...(!readOnly
+          ? [
+              {
+                id: 'ed-format',
+                label: labels.ctxFormat,
+                hint: 'Shift+Alt+F',
+                icon: Wand2,
+                onClick: () => void editor.getAction('editor.action.formatDocument')?.run(),
+              },
+            ]
+          : []),
+        ...(!readOnly
+          ? [
+              {
+                id: 'ed-cut',
+                label: labels.ctxCut,
+                hint: 'Ctrl+X',
+                icon: Scissors,
+                onClick: () => {
+                  if (selectedText && sel) {
+                    void navigator.clipboard?.writeText(selectedText);
+                    editor.executeEdits('zynk-cut', [{ range: sel, text: '', forceMoveMarkers: true }]);
+                  }
+                },
+              },
+            ]
+          : []),
+        {
+          id: 'ed-copy',
+          label: labels.ctxCopy,
+          hint: 'Ctrl+C',
+          icon: Copy,
+          onClick: () => {
+            if (selectedText) void navigator.clipboard?.writeText(selectedText);
+          },
+        },
+        ...(!readOnly
+          ? [
+              {
+                id: 'ed-paste',
+                label: labels.ctxPaste,
+                hint: 'Ctrl+V',
+                icon: Clipboard,
+                onClick: () => {
+                  void navigator.clipboard?.readText().then((clip) => {
+                    const targetSel = editor.getSelection();
+                    if (clip && targetSel) {
+                      editor.executeEdits('zynk-paste', [
+                        { range: targetSel, text: clip, forceMoveMarkers: true },
+                      ]);
+                    }
+                  });
+                },
+              },
+            ]
+          : []),
+        {
+          id: 'ed-ai',
+          label: labels.ctxAskAi,
+          icon: Sparkles,
+          onClick: () => {
+            const snippet = selectedText.trim();
+            storeState.triggerAiErrorRepair(
+              snippet
+                ? `Analiza o mejora este fragmento seleccionado:\n${snippet}`
+                : undefined
+            );
+          },
+        },
+        ...storeState.extensionEditorActions.slice(0, 6).map((act, idx) => ({
+          id: `ed-ext-${act.commandId}-${idx}`,
+          label: act.title,
+          icon: Sparkles,
+          onClick: () => {
+            const cmd = storeState.extensionCommands.find((c) => c.id === act.commandId);
+            if (cmd) void cmd.run();
+          },
+        })),
+        {
+          id: 'ed-palette',
+          label: labels.ctxPalette,
+          hint: 'Ctrl+K',
+          icon: Terminal,
+          onClick: () => storeState.setCommandPaletteOpen(true),
+        },
+      ];
+
+      setCtxMenu({ x: e.event.posx, y: e.event.posy, items });
+    });
+
     const markerDisposable = monacoInstance.editor.onDidChangeMarkers((uris: monaco.Uri[]) => {
       const model = editor.getModel();
       if (!model) return;
@@ -126,6 +264,7 @@ export function ZynkMonacoEditor({
     });
 
     editor.onDidDispose(() => {
+      ctxSub.dispose();
       markerDisposable.dispose();
       for (const d of actionDisposablesRef.current) d.dispose();
       actionDisposablesRef.current = [];
@@ -214,7 +353,14 @@ export function ZynkMonacoEditor({
   const modelPath = monacoModelPath(workspaceRoot, filename);
 
   return (
-    <div className="h-full w-full" style={{ backgroundColor: 'var(--bg-canvas)' }}>
+    <div
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      className="h-full w-full"
+      style={{ backgroundColor: 'var(--bg-canvas)' }}
+    >
       <Editor
         path={modelPath}
         language={lang}
@@ -232,6 +378,8 @@ export function ZynkMonacoEditor({
         }
         options={{
           readOnly,
+          contextmenu: false,
+          fixedOverflowWidgets: true,
           fontSize: ideSettings.fontSize,
           lineHeight: Math.round(ideSettings.fontSize * 1.62),
           fontFamily: ideSettings.fontFamily,
@@ -253,6 +401,7 @@ export function ZynkMonacoEditor({
           inlineSuggest: { enabled: true },
         }}
       />
+      <ContextMenu menu={ctxMenu} onClose={() => setCtxMenu(null)} />
     </div>
   );
 }
@@ -276,6 +425,8 @@ export function ZynkDiffViewer({
         theme={themeId}
         options={{
           readOnly: true,
+          fixedOverflowWidgets: true,
+          contextmenu: false,
           renderSideBySide: false,
           minimap: { enabled: false },
           fontSize: 12,

@@ -200,13 +200,27 @@ export function TerminalDrawer({
               Reiniciar
             </button>
           ) : (
-            <button
-              onClick={clearConsole}
-              className="rounded p-1 transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-              title="Limpiar salida"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
+            <div className="flex items-center gap-1">
+              {consoleTab === 'output' &&
+                consoleEntries.some((e) => e.level === 'stderr' || e.level === 'fail') &&
+                !lastErrorDiagnosis && (
+                  <button
+                    onClick={() => analyzeErrorForDoctor()}
+                    className="flex items-center gap-1 rounded border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-[10.5px] text-red-300 transition hover:bg-red-500/20"
+                    title={t.doctorExplain}
+                  >
+                    <Wrench className="h-3 w-3" />
+                    {t.doctorExplain}
+                  </button>
+                )}
+              <button
+                onClick={clearConsole}
+                className="rounded p-1 transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                title="Limpiar salida"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
           )}
 
           <button
@@ -322,20 +336,8 @@ export function TerminalDrawer({
                         : 'text-[var(--text-primary)]';
 
                 return (
-                  <div key={entry.id} className="group flex items-start justify-between gap-2">
-                    <div className={`min-w-0 flex-1 whitespace-pre-wrap leading-relaxed ${colorClass}`}>
-                      {entry.text}
-                    </div>
-                    {(entry.level === 'stderr' || entry.level === 'fail') && (
-                      <button
-                        onClick={() => analyzeErrorForDoctor(entry.text)}
-                        className="shrink-0 rounded border border-red-500/30 bg-red-500/10 px-1.5 py-0.5 font-sans text-[10px] text-red-300 opacity-80 transition hover:opacity-100"
-                        title={t.doctorExplain}
-                      >
-                        <Wrench className="inline h-2.5 w-2.5 mr-1" />
-                        {t.doctorExplain}
-                      </button>
-                    )}
+                  <div key={entry.id} className={`whitespace-pre-wrap leading-relaxed ${colorClass}`}>
+                    {entry.text}
                   </div>
                 );
               })}

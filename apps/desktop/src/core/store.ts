@@ -194,6 +194,7 @@ export const DEFAULT_IDE_SETTINGS: IdeSettings = {
   terminalCursorStyle: 'block',
   terminalShell: 'auto',
   defaultFileOpenTarget: 'active',
+  keepTabsOpen: true,
   trimTrailingWhitespace: true,
   insertFinalNewline: false,
   confirmDelete: true,
@@ -339,7 +340,7 @@ interface ZynkStore {
   loadedSnippetsCount: number;
   loadedSnippetsList: ParsedSnippetDef[];
   lastErrorDiagnosis: ErrorDiagnosis | null;
-  aiRepairRequest: { id: number; prompt: string } | null;
+  aiRepairRequest: { id: number; prompt: string; errorSnippet?: string } | null;
 
   // Social & Cloud
   serverUrl: string;
@@ -1655,7 +1656,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       }
     }
 
-    const pin = opts?.pin ?? false;
+    const pin = opts?.pin ?? state.ideSettings.keepTabsOpen;
     set((s) => {
       const nextContents =
         filePath in s.workspaceFileContents
@@ -2204,18 +2205,26 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     const raw =
       errorText?.trim() ||
       s.lastErrorDiagnosis?.rawError ||
-      [...s.consoleEntries].reverse().find((e) => e.level === 'stderr')?.text ||
+      [...s.consoleEntries]
+        .filter((e) => e.level === 'stderr' || e.level === 'fail')
+        .slice(-8)
+        .map((e) => e.text)
+        .join('\n') ||
       '';
     const fileLabel = s.workspaceActiveFile?.split(/[/\\]/).pop() ?? 'archivo activo';
     const prompt = raw
-      ? `Analiza y corrige este error en ${fileLabel}, explicando la causa y aplicando un Diff limpio:\n\`\`\`\n${raw.slice(0, 1200)}\n\`\`\``
-      : `Revisa el archivo ${fileLabel} en busca de errores de sintaxis o tipos y propón un Diff de reparación.`;
+      ? `Analiza y repara este error en ${fileLabel} proponiendo un Diff directo.`
+      : `Revisa el archivo ${fileLabel} en busca de errores de sintaxis o tipos y propón un Diff limpio.`;
     set({
       view: 'editor',
       pureCodeMode: false,
       editorRightOpen: true,
       lastErrorDiagnosis: null,
-      aiRepairRequest: { id: Date.now(), prompt },
+      aiRepairRequest: {
+        id: Date.now(),
+        prompt,
+        errorSnippet: raw ? raw.slice(0, 1500) : undefined,
+      },
     });
   },
 

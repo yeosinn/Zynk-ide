@@ -150,7 +150,7 @@ export interface FriendSolution {
 }
 
 export interface AiTutorConfig {
-  provider: 'none' | 'ollama' | 'gemini' | 'claude' | 'openai_compatible';
+  provider: 'none' | 'ollama' | 'groq' | 'gemini' | 'github_models' | 'claude' | 'openai_compatible';
   baseUrl: string;
   model: string;
   apiKey: string;
@@ -331,6 +331,7 @@ export interface IdeSettings {
   terminalCursorStyle: 'block' | 'underline' | 'bar';
   terminalShell: 'auto' | 'powershell' | 'cmd' | 'git-bash';
   defaultFileOpenTarget: 'active' | 'splitRight';
+  keepTabsOpen: boolean;
   trimTrailingWhitespace: boolean;
   insertFinalNewline: boolean;
   confirmDelete: boolean;

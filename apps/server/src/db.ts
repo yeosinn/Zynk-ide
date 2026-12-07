@@ -494,6 +494,374 @@ async function seedOfficialExtensions(): Promise<void> {
 }`,
       },
     },
+    {
+      slug: 'zynk.tailwind-sorter',
+      name: 'Tailwind CSS Class Sorter',
+      author: 'zynk-team',
+      version: '1.1.0',
+      description: 'Ordena las clases de Tailwind CSS en JSX/HTML y elimina duplicados en 1 clic.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.tailwind-sorter',
+        name: 'Tailwind CSS Class Sorter',
+        version: '1.1.0',
+        author: 'zynk-team',
+        description: 'Ordena automáticamente className/class siguiendo el orden oficial de diseño.',
+        category: 'commands',
+        permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.tailwind-sorter',
+          name: 'Tailwind CSS Class Sorter',
+          version: '1.1.0',
+          author: 'zynk-team',
+          description: 'Ordena clases de Tailwind CSS.',
+          category: 'commands',
+          permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  function runSort() {
+    const file = zynk.editor.getActiveFile();
+    if (!file) return;
+    const rank = ['fixed','absolute','relative','flex','grid','block','inline','hidden','items-','justify-','gap-','w-','h-','p-','px-','py-','m-','rounded','border','bg-','text-'];
+    const score = (c) => { const idx = rank.findIndex((p) => c.startsWith(p)); return idx === -1 ? 99 : idx; };
+    const next = file.content.replace(/(class(?:Name)?=")([^"]+)(")/g, (_, pre, cls, post) => {
+      const unique = Array.from(new Set(cls.trim().split(/\\s+/))).sort((a, b) => score(a) - score(b) || a.localeCompare(b));
+      return pre + unique.join(' ') + post;
+    });
+    zynk.editor.setContent(next);
+    zynk.ui.showToast('success', 'Clases Tailwind ordenadas');
+  }
+  zynk.commands.register({ id: 'sort', title: 'Tailwind: Ordenar clases CSS', run: runSort });
+  zynk.menus.registerEditorAction({ commandId: 'sort', title: 'Ordenar clases Tailwind' });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.json-ts-tools',
+      name: 'JSON & TypeScript Converter',
+      author: 'zynk-team',
+      version: '1.2.0',
+      description: 'Formatea/minifica JSON al instante y genera interfaces TypeScript desde la selección.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.json-ts-tools',
+        name: 'JSON & TypeScript Converter',
+        version: '1.2.0',
+        author: 'zynk-team',
+        description: 'Formatear JSON y convertir objetos JSON a interfaces TypeScript.',
+        category: 'commands',
+        permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.json-ts-tools',
+          name: 'JSON & TypeScript Converter',
+          version: '1.2.0',
+          author: 'zynk-team',
+          description: 'Formatea JSON y genera interfaces TypeScript.',
+          category: 'commands',
+          permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'format-json',
+    title: 'JSON: Formatear documento bonito',
+    run: () => {
+      const f = zynk.editor.getActiveFile();
+      if (!f) return;
+      try {
+        zynk.editor.setContent(JSON.stringify(JSON.parse(f.content), null, 2));
+        zynk.ui.showToast('success', 'JSON formateado correctamente');
+      } catch (e) { zynk.ui.showToast('error', 'JSON inválido: ' + e.message); }
+    }
+  });
+  zynk.commands.register({
+    id: 'json-to-ts',
+    title: 'JSON -> TypeScript Interface',
+    run: () => {
+      const raw = zynk.editor.getSelection() || zynk.editor.getActiveFile()?.content || '';
+      try {
+        const obj = JSON.parse(raw);
+        const lines = Object.entries(obj).map(([k, v]) => '  ' + k + ': ' + (Array.isArray(v) ? 'unknown[]' : typeof v) + ';');
+        const tsCode = 'export interface RootModel {\\n' + lines.join('\\n') + '\\n}\\n';
+        zynk.ui.showOutput('TypeScript Interface generada', tsCode);
+      } catch { zynk.ui.showToast('error', 'Selecciona un bloque JSON válido'); }
+    }
+  });
+  zynk.menus.registerEditorAction({ commandId: 'json-to-ts', title: 'JSON -> TypeScript Interface' });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.todo-scanner',
+      name: 'TODO & FIXME Explorer',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Escanea etiquetas TODO, FIXME y HACK en los archivos abiertos y genera reporte claro.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.todo-scanner',
+        name: 'TODO & FIXME Explorer',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Lista todas las notas TODO/FIXME pendientes.',
+        category: 'commands',
+        permissions: ['editor:read', 'workspace:read', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.todo-scanner',
+          name: 'TODO & FIXME Explorer',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Escanea TODO/FIXME en tu código.',
+          category: 'commands',
+          permissions: ['editor:read', 'workspace:read', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  function scan() {
+    const f = zynk.editor.getActiveFile();
+    if (!f) return zynk.ui.showToast('info', 'Abre un archivo primero');
+    const hits = [];
+    f.content.split(/\\r?\\n/).forEach((line, idx) => {
+      if (/\\b(TODO|FIXME|HACK)\\b/i.test(line)) hits.push('L' + (idx + 1) + ': ' + line.trim());
+    });
+    zynk.ui.showOutput('TODOs en ' + f.name, hits.length ? hits.join('\\n') : 'Sin pendientes TODO/FIXME en este archivo.');
+  }
+  zynk.commands.register({ id: 'scan', title: 'TODO: Escanear pendientes del archivo', run: scan });
+  zynk.statusBar.setBadge({ label: 'TODOs', commandId: 'scan', tooltip: 'Buscar TODO / FIXME' });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.git-conventional',
+      name: 'Conventional Commits Assistant',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Genera plantillas de mensajes feat, fix, refactor y docs para tus commits Git.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.git-conventional',
+        name: 'Conventional Commits Assistant',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Plantillas rápidas de Conventional Commits.',
+        category: 'commands',
+        permissions: ['commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.git-conventional',
+          name: 'Conventional Commits Assistant',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Mensajes estándar para Git.',
+          category: 'commands',
+          permissions: ['commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'guide',
+    title: 'Git: Guía Conventional Commits',
+    run: () => zynk.ui.showOutput('Conventional Commits', 'feat(scope): nueva funcionalidad\\nfix(scope): corregir bug\\nrefactor(scope): limpieza sin cambiar comportamiento\\ndocs: documentación\\nchore: mantenimiento / build')
+  });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.react-zustand-kit',
+      name: 'React + Zustand + Tailwind Snippets',
+      author: 'zynk-team',
+      version: '1.1.0',
+      description: 'Snippets rápidos para React (`rfc`, `uef`), Zustand stores (`zstore`) y Tailwind.',
+      category: 'snippets',
+      manifest: {
+        id: 'zynk.react-zustand-kit',
+        name: 'React + Zustand + Tailwind Snippets',
+        version: '1.1.0',
+        author: 'zynk-team',
+        description: 'Snippets de productividad React/TS.',
+        category: 'snippets',
+        permissions: ['toast'],
+        contributes: { snippets: ['./react.code-snippets'] },
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.react-zustand-kit',
+          name: 'React + Zustand + Tailwind Snippets',
+          version: '1.1.0',
+          author: 'zynk-team',
+          description: 'Snippets React/Zustand.',
+          category: 'snippets',
+          permissions: ['toast'],
+          contributes: { snippets: ['./react.code-snippets'] },
+        }, null, 2),
+        'react.code-snippets': JSON.stringify({
+          'React Component': {
+            prefix: 'rfc',
+            scope: 'typescript,javascript',
+            body: ['export function ${1:MyComponent}() {', '  return (', '    <div className="p-4">', '      $0', '    </div>', '  );', '}'],
+            description: 'Componente funcional React',
+          },
+          'React useEffect': {
+            prefix: 'uef',
+            scope: 'typescript,javascript',
+            body: ['useEffect(() => {', '  $0', '}, []);'],
+            description: 'Hook useEffect React',
+          },
+          'Zustand Slice': {
+            prefix: 'zstore',
+            scope: 'typescript',
+            body: ['export const use${1:App}Store = create<${1:App}State>((set, get) => ({', '  $0', '}));'],
+            description: 'Store básico de Zustand',
+          },
+        }, null, 2),
+      },
+    },
+    {
+      slug: 'zynk.regex-tester',
+      name: 'Regex Quick Inspector',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Valida expresiones regulares seleccionadas y explica sus grupos de captura.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.regex-tester',
+        name: 'Regex Quick Inspector',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Inspector rápido de RegExp.',
+        category: 'commands',
+        permissions: ['editor:read', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.regex-tester',
+          name: 'Regex Quick Inspector',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Inspector de expresiones regulares.',
+          category: 'commands',
+          permissions: ['editor:read', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  function testRegex() {
+    const sel = (zynk.editor.getSelection() || '').trim();
+    if (!sel) return zynk.ui.showToast('info', 'Selecciona una expresión regular primero');
+    try {
+      const cleaned = sel.replace(/^\\//, '').replace(/\\/[gimsuy]*$/, '');
+      const re = new RegExp(cleaned, 'g');
+      const f = zynk.editor.getActiveFile();
+      const matches = f ? Array.from(f.content.matchAll(re)).slice(0, 15).map((m) => m[0]) : [];
+      zynk.ui.showOutput('Coincidencias Regex (' + matches.length + ')', matches.length ? matches.join('\\n') : 'Expresión válida, 0 coincidencias.');
+    } catch (e) { zynk.ui.showToast('error', 'Regex inválida: ' + e.message); }
+  }
+  zynk.commands.register({ id: 'test', title: 'Regex: Probar selección en archivo', run: testRegex });
+  zynk.menus.registerEditorAction({ commandId: 'test', title: 'Probar Regex en archivo' });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.markdown-power',
+      name: 'Markdown TOC & Table Helper',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Genera Tabla de Contenidos automática a partir de tus títulos Markdown.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.markdown-power',
+        name: 'Markdown TOC & Table Helper',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Genera índice automático Markdown.',
+        category: 'commands',
+        permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.markdown-power',
+          name: 'Markdown TOC & Table Helper',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Tabla de contenidos Markdown.',
+          category: 'commands',
+          permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'toc',
+    title: 'Markdown: Insertar Tabla de Contenidos',
+    run: () => {
+      const f = zynk.editor.getActiveFile();
+      if (!f) return;
+      const headings = f.content.split(/\\r?\\n/).filter((l) => /^#{1,3}\\s+/.test(l)).map((h) => {
+        const level = h.match(/^#+/)[0].length;
+        const text = h.replace(/^#+\\s+/, '').trim();
+        const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        return '  '.repeat(level - 1) + '- [' + text + '](#' + slug + ')';
+      });
+      if (!headings.length) return zynk.ui.showToast('info', 'No hay encabezados Markdown');
+      zynk.editor.insertAtCursor('## Índice\\n' + headings.join('\\n') + '\\n\\n');
+      zynk.ui.showToast('success', 'Índice insertado');
+    }
+  });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.theme-pack-pro',
+      name: 'Studio Dark Theme Pack (3 Temas)',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Añade Emerald Noir, Rosé Horizon y Midnight Copper al selector de temas de ZynkIDE.',
+      category: 'themes',
+      manifest: {
+        id: 'zynk.theme-pack-pro',
+        name: 'Studio Dark Theme Pack (3 Temas)',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: '3 temas minimalistas de alto contraste.',
+        category: 'themes',
+        permissions: ['toast'],
+        contributes: { themes: ['./emerald.json', './rose.json'] },
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.theme-pack-pro',
+          name: 'Studio Dark Theme Pack (3 Temas)',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Pack multi-tema oscuro.',
+          category: 'themes',
+          permissions: ['toast'],
+          contributes: { themes: ['./emerald.json', './rose.json'] },
+        }, null, 2),
+        'emerald.json': JSON.stringify({
+          name: 'Emerald Noir',
+          type: 'dark',
+          colors: { 'editor.background': '#07110e', 'sideBar.background': '#050b09', 'editor.foreground': '#ecfdf5', 'button.background': '#10b981' },
+        }, null, 2),
+        'rose.json': JSON.stringify({
+          name: 'Rosé Horizon',
+          type: 'dark',
+          colors: { 'editor.background': '#130e14', 'sideBar.background': '#0d090e', 'editor.foreground': '#fdf2f8', 'button.background': '#f43f5e' },
+        }, null, 2),
+      },
+    },
   ];
 
   for (const item of official) {

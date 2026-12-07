@@ -37,6 +37,7 @@ async function fileToAttachment(file: File): Promise<AiImageAttachment> {
 export function AiAgentPanel() {
   const {
     aiConfig,
+    githubPat,
     aiPanelWidth,
     editorRightOpen,
     pureCodeMode,
@@ -65,6 +66,7 @@ export function AiAgentPanel() {
   const [busy, setBusy] = useState(false);
   const [images, setImages] = useState<AiImageAttachment[]>([]);
   const [attachedPaths, setAttachedPaths] = useState<string[]>([]);
+  const [attachedErrorSnippet, setAttachedErrorSnippet] = useState<string | null>(null);
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [attachedInlineExtras, setAttachedInlineExtras] = useState<{ name: string; content: string }[]>([]);
@@ -75,12 +77,111 @@ export function AiAgentPanel() {
   } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const executePrompt = async (customPrompt?: string, customErr?: string) => {
+    const q = (customPrompt ?? prompt).trim();
+    const errCtx = customErr ?? attachedErrorSnippet ?? undefined;
+    if ((!q && images.length === 0 && !errCtx) || busy) return;
+
+    const activeName = workspaceActiveFile
+      ? workspaceActiveFile.split(/[/\\]/).pop() ?? workspaceActiveFile
+      : 'contexto-sin-archivo.txt';
+    const code = workspaceActiveFile ? (workspaceFileContents[workspaceActiveFile] ?? '') : '';
+    const lastError =
+      errCtx ||
+      [...consoleEntries]
+        .filter((e) => e.level === 'stderr' || e.level === 'fail')
+        .slice(-8)
+        .map((e) => e.text)
+        .join('\n') ||
+      '';
+
+    const loadedExtras: { name: string; content: string }[] = [...attachedInlineExtras];
+    if (workspaceRoot || attachedPaths.some((p) => p.startsWith('ssh://'))) {
+      for (const path of attachedPaths) {
+        try {
+          const cached = workspaceFileContents[path];
+          const text =
+            cached ??
+            (workspaceRoot && !path.startsWith('ssh://')
+              ? await readWorkspaceFile(workspaceRoot, path)
+              : '');
+          if (text) {
+            loadedExtras.push({ name: path.split(/[/\\]/).pop() ?? path, content: text });
+          }
+        } catch {
+          // skip unreadable file
+        }
+      }
+    }
+
+    const snapImages = [...images];
+    setMessages((prev) => [
+      ...prev,
+      {
+        role: 'user',
+        content: q || 'Analizar captura / error adjunto',
+        imagePreviews: snapImages.map((img) => img.previewUrl),
+        attachedNames: loadedExtras.map((f) => f.name),
+      },
+    ]);
+    if (!customPrompt) setPrompt('');
+    setAttachedErrorSnippet(null);
+    setImages([]);
+    setAttachedInlineExtras([]);
+    setBusy(true);
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    try {
+      const reply = await runUnifiedAi({
+        mode: 'agent',
+        config: aiConfig,
+        githubPatFallback: githubPat,
+        filename: activeName,
+        code,
+        lastError,
+        workspacePaths: flattenWorkspacePaths(workspaceTree),
+        attachedFiles: loadedExtras,
+        images: snapImages,
+        activeSkills: workspaceExtensions?.skills.filter((s) => activeSkillNames.includes(s.name)) ?? [],
+        question: q || 'Analiza este error o captura de pantalla y propón un Diff de solución.',
+        signal: ctrl.signal,
+      });
+
+      setMessages((prev) => [...prev, reply]);
+      if (reply.proposedCode && workspaceActiveFile) {
+        setPendingPatch({
+          filename: workspaceActiveFile,
+          original: code,
+          modified: reply.proposedCode,
+        });
+      }
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        { role: 'assistant', content: err instanceof Error ? err.message : String(err) },
+      ]);
+    } finally {
+      setBusy(false);
+      abortRef.current = null;
+    }
+  };
+
   useEffect(() => {
     if (!aiRepairRequest) return;
-    setPrompt(aiRepairRequest.prompt);
+    const reqPrompt = aiRepairRequest.prompt;
+    const reqErr = aiRepairRequest.errorSnippet;
     clearAiRepairRequest();
-    pushToast('info', `${t.doctorFixAi}: listo para enviar en el panel IA`);
-  }, [aiRepairRequest, clearAiRepairRequest, pushToast, t.doctorFixAi]);
+    const hasConfiguredAi = aiConfig.provider !== 'none' && (aiConfig.provider === 'ollama' || Boolean(aiConfig.apiKey) || (aiConfig.provider === 'github_models' && Boolean(githubPat)));
+    if (hasConfiguredAi) {
+      void executePrompt(reqPrompt, reqErr);
+    } else {
+      setPrompt(reqPrompt);
+      setAttachedErrorSnippet(reqErr ?? null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiRepairRequest]);
 
   if (pureCodeMode || !editorRightOpen) return null;
 
@@ -186,89 +287,7 @@ export function AiAgentPanel() {
     );
   };
 
-  const handleSend = async () => {
-    const q = prompt.trim();
-    if ((!q && images.length === 0) || busy) return;
-
-    const activeName = workspaceActiveFile
-      ? workspaceActiveFile.split(/[/\\]/).pop() ?? workspaceActiveFile
-      : 'contexto-sin-archivo.txt';
-    const code = workspaceActiveFile ? (workspaceFileContents[workspaceActiveFile] ?? '') : '';
-    const lastError =
-      [...consoleEntries]
-        .reverse()
-        .find((e) => e.level === 'stderr' || e.level === 'fail')?.text ?? '';
-
-    const loadedExtras: { name: string; content: string }[] = [...attachedInlineExtras];
-    if (workspaceRoot || attachedPaths.some((p) => p.startsWith('ssh://'))) {
-      for (const path of attachedPaths) {
-        try {
-          const cached = workspaceFileContents[path];
-          const text =
-            cached ??
-            (workspaceRoot && !path.startsWith('ssh://')
-              ? await readWorkspaceFile(workspaceRoot, path)
-              : '');
-          if (text) {
-            loadedExtras.push({ name: path.split(/[/\\]/).pop() ?? path, content: text });
-          }
-        } catch {
-          // skip unreadable file
-        }
-      }
-    }
-
-    const snapImages = [...images];
-    setMessages((prev) => [
-      ...prev,
-      {
-        role: 'user',
-        content: q || '(Captura de pantalla enviada)',
-        imagePreviews: snapImages.map((img) => img.previewUrl),
-        attachedNames: loadedExtras.map((f) => f.name),
-      },
-    ]);
-    setPrompt('');
-    setImages([]);
-    setAttachedInlineExtras([]);
-    setBusy(true);
-
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-
-    try {
-      const reply = await runUnifiedAi({
-        mode: 'agent',
-        config: aiConfig,
-        filename: activeName,
-        code,
-        lastError,
-        workspacePaths: allProjectFiles,
-        attachedFiles: loadedExtras,
-        images: snapImages,
-        activeSkills,
-        question: q || 'Analiza esta captura de pantalla y dime qué error o mejora ves.',
-        signal: ctrl.signal,
-      });
-
-      setMessages((prev) => [...prev, reply]);
-      if (reply.proposedCode && workspaceActiveFile) {
-        setPendingPatch({
-          filename: workspaceActiveFile,
-          original: code,
-          modified: reply.proposedCode,
-        });
-      }
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        { role: 'assistant', content: err instanceof Error ? err.message : String(err) },
-      ]);
-    } finally {
-      setBusy(false);
-      abortRef.current = null;
-    }
-  };
+  const handleSend = () => executePrompt();
 
   return (
     <aside
@@ -322,10 +341,10 @@ export function AiAgentPanel() {
             </button>
           )}
           <button
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => setSettingsOpen(true, 'ai')}
             className="text-[10.5px] text-indigo-400 hover:underline"
           >
-            {aiConfig.provider === 'none' ? 'Conectar' : aiConfig.provider}
+            {aiConfig.provider === 'none' ? 'Conectar IA gratis' : aiConfig.provider}
           </button>
           <button
             onClick={() => setPureCodeMode(true)}
@@ -403,13 +422,33 @@ export function AiAgentPanel() {
       {/* Chat Log (selectable-text allowed here!) */}
       <div className="selectable-text flex-1 space-y-2.5 overflow-y-auto p-3">
         {messages.length === 0 ? (
-          <div className="space-y-2 text-xs leading-relaxed text-[var(--text-muted)]">
+          <div className="space-y-3 text-xs leading-relaxed text-[var(--text-muted)]">
             <p>
-              Pídele al Agente que explique código, arregle bugs o refactorice archivos.
+              Pídele al Agente que explique código, arregle bugs o refactorice archivos con Diff directo.
             </p>
             <p className="text-[11px]">
-              Puedes pegar capturas de pantalla directo con <kbd className="font-mono text-[10px]">Ctrl+V</kbd>, arrastrar imágenes o adjuntar más archivos del proyecto.
+              Puedes pegar capturas de pantalla con <kbd className="font-mono text-[10px]">Ctrl+V</kbd>, arrastrar imágenes o adjuntar archivos.
             </p>
+            {aiConfig.provider === 'none' && (
+              <div
+                className="space-y-2 rounded-lg border p-2.5 text-[11px]"
+                style={{
+                  backgroundColor: 'rgba(99, 102, 241, 0.08)',
+                  borderColor: 'rgba(99, 102, 241, 0.3)',
+                }}
+              >
+                <div className="font-semibold text-indigo-300">{t.aiFreeTitle}</div>
+                <p className="text-[var(--text-secondary)]">
+                  Conecta gratis en 30s <strong>Groq</strong>, <strong>Google Gemini</strong>, <strong>GitHub Models</strong> u <strong>Ollama local</strong>.
+                </p>
+                <button
+                  onClick={() => setSettingsOpen(true, 'ai')}
+                  className="w-full rounded bg-indigo-600 py-1.5 font-medium text-white transition hover:bg-indigo-500"
+                >
+                  Configurar IA gratis ahora
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           messages.map((m, i) => (
@@ -512,8 +551,26 @@ export function AiAgentPanel() {
           </div>
         )}
 
+        {attachedErrorSnippet && (
+          <div className="mb-2 flex items-start justify-between gap-2 rounded-md border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-200">
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-red-300">Error adjunto</div>
+              <div className="line-clamp-2 font-mono text-[10px] opacity-85">
+                {attachedErrorSnippet}
+              </div>
+            </div>
+            <button
+              onClick={() => setAttachedErrorSnippet(null)}
+              className="rounded p-0.5 text-red-300 hover:bg-red-500/20"
+              title="Quitar error adjunto"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+
         <div
-          className="flex items-center gap-1 rounded-md border px-2 py-1.5"
+          className="flex items-end gap-1 rounded-md border px-2 py-1.5"
           style={{
             backgroundColor: 'var(--bg-canvas)',
             borderColor: 'var(--border-hairline)',
@@ -545,15 +602,19 @@ export function AiAgentPanel() {
             </button>
           )}
 
-          <input
+          <textarea
+            rows={2}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            onPaste={handlePaste}
+            onPaste={(e) => handlePaste(e as unknown as ClipboardEvent<HTMLInputElement>)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleSend();
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void handleSend();
+              }
             }}
-            placeholder="Pregunta, @archivo o pega captura (Ctrl+V)..."
-            className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+            placeholder="Pregunta, pega captura (Ctrl+V) o describe qué reparar..."
+            className="max-h-28 min-w-0 flex-1 resize-none bg-transparent text-xs leading-relaxed outline-none placeholder:text-[var(--text-muted)]"
           />
 
           {busy ? (

@@ -209,6 +209,27 @@ pub fn load_workspace_ts_context(root_path: String) -> Result<Vec<WorkspaceConte
         }
     }
 
+    // Include key React/DOM declaration files from node_modules if present so JSX & React imports resolve cleanly
+    for dts_rel in [
+        "node_modules/@types/react/index.d.ts",
+        "node_modules/@types/react/jsx-runtime.d.ts",
+        "node_modules/@types/react/global.d.ts",
+        "node_modules/@types/react-dom/index.d.ts",
+        "node_modules/@types/react-dom/client.d.ts",
+    ] {
+        let candidate = root.join(dts_rel);
+        if let Ok(meta) = fs::metadata(&candidate) {
+            if meta.len() <= 350 * 1024 {
+                if let Ok(content) = fs::read_to_string(&candidate) {
+                    context_files.push(WorkspaceContextFile {
+                        path: dts_rel.to_string(),
+                        content,
+                    });
+                }
+            }
+        }
+    }
+
     Ok(context_files)
 }
 

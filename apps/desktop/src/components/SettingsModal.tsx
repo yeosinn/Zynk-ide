@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { AiTutorConfig, AutoSaveMode, LanguageCode } from '@zynkide/shared';
 import { checkServerHealth } from '../core/apiClient';
+import { detectOllamaModels } from '../core/aiEngine';
 import { isTauriEnvironment } from '../core/bridge';
 import { LANGUAGE_LABELS, useT } from '../core/i18n';
 import { DEFAULT_IDE_SETTINGS, useZynkStore } from '../core/store';
@@ -59,6 +60,8 @@ export function SettingsModal() {
   const [patInput, setPatInput] = useState('');
   const [connectingGh, setConnectingGh] = useState(false);
   const [healthText, setHealthText] = useState<string | null>(null);
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
+  const [checkingOllama, setCheckingOllama] = useState(false);
 
   useEffect(() => {
     if (settingsOpen) {
@@ -90,7 +93,9 @@ export function SettingsModal() {
     const presets: Record<AiTutorConfig['provider'], { baseUrl: string; model: string }> = {
       none: { baseUrl: '', model: '' },
       ollama: { baseUrl: 'http://localhost:11434', model: 'qwen2.5-coder:7b' },
+      groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
       gemini: { baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.5-flash' },
+      github_models: { baseUrl: 'https://models.inference.ai.azure.com', model: 'gpt-4o-mini' },
       claude: { baseUrl: 'https://api.anthropic.com', model: 'claude-3-5-sonnet-latest' },
       openai_compatible: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
     };
@@ -100,6 +105,23 @@ export function SettingsModal() {
       baseUrl: presets[provider].baseUrl,
       model: presets[provider].model,
     }));
+    if (provider === 'ollama') {
+      void handleScanOllama(presets.ollama.baseUrl);
+    }
+  };
+
+  const handleScanOllama = async (url = aiForm.baseUrl) => {
+    setCheckingOllama(true);
+    try {
+      const list = await detectOllamaModels(url || 'http://localhost:11434');
+      setOllamaModels(list);
+      if (list.length > 0 && !list.includes(aiForm.model)) {
+        setAiForm((prev) => ({ ...prev, model: list[0] }));
+      }
+      pushToast(list.length > 0 ? 'success' : 'info', list.length > 0 ? `${list.length} modelo(s) Ollama detectados` : 'No se detectó Ollama ejecutándose en localhost:11434');
+    } finally {
+      setCheckingOllama(false);
+    }
   };
 
   const handleConnectGithub = async () => {
@@ -290,6 +312,15 @@ export function SettingsModal() {
                 </div>
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="flex cursor-pointer items-center gap-2 rounded border border-[var(--border-hairline)] p-2.5 sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={ideSettings.keepTabsOpen}
+                      onChange={(e) => updateIdeSettings({ keepTabsOpen: e.target.checked })}
+                      className="accent-indigo-500"
+                    />
+                    <span>Mantener todos los archivos abiertos en pestañas (desactivar modo vista previa)</span>
+                  </label>
                   <label className="flex cursor-pointer items-center gap-2 rounded border border-[var(--border-hairline)] p-2.5">
                     <input
                       type="checkbox"
@@ -566,6 +597,49 @@ export function SettingsModal() {
                   </label>
                 </div>
 
+                <div
+                  className="space-y-2 rounded-lg border p-3 text-[11px]"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                >
+                  <div className="font-semibold text-indigo-300">{t.aiFreeTitle}</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { id: 'groq', label: 'Groq Free (Llama 3.3 70B)', url: 'https://console.groq.com/keys' },
+                      { id: 'gemini', label: 'Gemini Free (Flash + Imágenes)', url: 'https://aistudio.google.com/apikey' },
+                      { id: 'github_models', label: 'GitHub Models (con GitHub PAT)' },
+                      { id: 'ollama', label: 'Ollama Local (100% gratis)' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleProviderChange(opt.id as AiTutorConfig['provider'])}
+                        className={`rounded-md border px-2 py-1 text-[10.5px] transition ${
+                          aiForm.provider === opt.id
+                            ? 'border-indigo-500 bg-indigo-500/20 text-indigo-200'
+                            : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  {aiForm.provider === 'groq' && (
+                    <p className="text-[var(--text-muted)]">
+                      Obtén tu key gratuita en <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className="text-indigo-400 underline">console.groq.com/keys</a>. Ultra rápido para código.
+                    </p>
+                  )}
+                  {aiForm.provider === 'gemini' && (
+                    <p className="text-[var(--text-muted)]">
+                      Key gratuita multimodal (soporta capturas) en <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-indigo-400 underline">aistudio.google.com/apikey</a>.
+                    </p>
+                  )}
+                  {aiForm.provider === 'github_models' && (
+                    <p className="text-[var(--text-muted)]">
+                      Usa automáticamente tu Token de GitHub si ya conectaste GitHub PAT, o pega otro token abajo.
+                    </p>
+                  )}
+                </div>
+
                 <select
                   value={aiForm.provider}
                   onChange={(e) => handleProviderChange(e.target.value as AiTutorConfig['provider'])}
@@ -573,8 +647,10 @@ export function SettingsModal() {
                   style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                 >
                   <option value="none">Desactivado</option>
-                  <option value="ollama">Ollama Local (privado)</option>
-                  <option value="gemini">Google Gemini</option>
+                  <option value="groq">Groq Free API (Llama 3.3 70B · gratis)</option>
+                  <option value="gemini">Google Gemini (capa gratuita + capturas)</option>
+                  <option value="github_models">GitHub Models (gratis con GitHub PAT)</option>
+                  <option value="ollama">Ollama Local (100% gratis sin API key)</option>
                   <option value="claude">Anthropic Claude</option>
                   <option value="openai_compatible">OpenAI / Compatible</option>
                 </select>
@@ -588,19 +664,53 @@ export function SettingsModal() {
                       className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
                       style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                     />
-                    <input
-                      value={aiForm.model}
-                      onChange={(e) => setAiForm({ ...aiForm, model: e.target.value })}
-                      placeholder="Modelo (ej. gemini-2.5-flash, claude-3-5-sonnet-latest)"
-                      className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
-                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                    />
+                    <div className="flex gap-2">
+                      <input
+                        value={aiForm.model}
+                        onChange={(e) => setAiForm({ ...aiForm, model: e.target.value })}
+                        placeholder="Modelo (ej. llama-3.3-70b-versatile, gemini-2.5-flash)"
+                        className="min-w-0 flex-1 rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
+                        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                      />
+                      {aiForm.provider === 'ollama' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleScanOllama()}
+                          disabled={checkingOllama}
+                          className="shrink-0 rounded-md border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-indigo-300 hover:bg-white/[0.04]"
+                        >
+                          {checkingOllama ? '...' : t.aiDetectOllama}
+                        </button>
+                      )}
+                    </div>
+                    {aiForm.provider === 'ollama' && ollamaModels.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {ollamaModels.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setAiForm({ ...aiForm, model: m })}
+                            className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                              aiForm.model === m
+                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                                : 'border-[var(--border-hairline)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {aiForm.provider !== 'ollama' && (
                       <input
                         type="password"
                         value={aiForm.apiKey}
                         onChange={(e) => setAiForm({ ...aiForm, apiKey: e.target.value })}
-                        placeholder="API Key (guardada localmente)"
+                        placeholder={
+                          aiForm.provider === 'github_models'
+                            ? 'Opcional si ya vinculaste GitHub PAT'
+                            : 'API Key (guardada localmente)'
+                        }
                         className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
                         style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                       />
@@ -676,7 +786,7 @@ export function SettingsModal() {
                   style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
                 >
                   <span>
-                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.2.1'}
+                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.3.0'}
                   </span>
                   {isTauriEnvironment() &&
                     (updateAvailable ? (

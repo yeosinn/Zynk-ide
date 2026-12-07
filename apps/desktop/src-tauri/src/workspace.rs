@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 const MAX_TREE_ENTRIES: usize = 350;
 const MAX_TREE_DEPTH: usize = 4;
 
-fn clean_unc_string(path: &Path) -> String {
+pub fn clean_unc_string(path: &Path) -> String {
     let raw = path.to_string_lossy().to_string();
     raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
 }

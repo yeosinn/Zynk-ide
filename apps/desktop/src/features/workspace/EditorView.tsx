@@ -880,9 +880,13 @@ export function EditorView({
                     className="flex h-8 shrink-0 items-center justify-between border-b px-3"
                     style={{ borderColor: 'var(--border-hairline)' }}
                   >
-                    <span className="truncate text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                      {folderName}
-                    </span>
+                    <button
+                      onClick={() => void openLocalFolder()}
+                      className="flex min-w-0 items-center gap-1 truncate text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      title={t.switchProject}
+                    >
+                      <span className="truncate">{folderName}</span>
+                    </button>
                     <div className="flex items-center gap-0.5 text-[var(--text-muted)]">
                       <button
                         onClick={() => {

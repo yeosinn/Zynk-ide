@@ -55,9 +55,22 @@ async function fetchWithRetry(
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
+export async function detectOllamaModels(baseUrl = 'http://localhost:11434'): Promise<string[]> {
+  try {
+    const base = baseUrl.replace(/\/+$/, '');
+    const res = await fetch(`${base}/api/tags`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { models?: { name: string }[] };
+    return (data.models ?? []).map((m) => m.name).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 export async function runUnifiedAi(params: {
   mode: 'tutor' | 'agent';
   config: AiTutorConfig;
+  githubPatFallback?: string | null;
   filename: string;
   code: string;
   lastError?: string;
@@ -71,6 +84,7 @@ export async function runUnifiedAi(params: {
 }): Promise<AiChatMessage> {
   const {
     config,
+    githubPatFallback,
     mode,
     filename,
     code,
@@ -85,7 +99,7 @@ export async function runUnifiedAi(params: {
   } = params;
 
   if (config.provider === 'none') {
-    throw new Error('Configura primero una IA (Ollama, Gemini, Claude u OpenAI) en Ajustes (Ctrl+,).');
+    throw new Error('Configura primero una IA (Groq gratis, Gemini gratis, GitHub Models u Ollama) en Ajustes (Ctrl+,).');
   }
 
   // Zero-trust guard against accidentally sending .env secrets
@@ -216,10 +230,33 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
     const data = (await res.json()) as { content?: { text?: string }[] };
     rawReply = data.content?.[0]?.text?.trim() || 'Sin respuesta';
   } else {
-    if (!config.apiKey) throw new Error('Falta tu API Key en Ajustes.');
-    const base = (config.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+    const presetConfig: Record<string, { baseUrl: string; model: string }> = {
+      groq: {
+        baseUrl: 'https://api.groq.com/openai/v1',
+        model: 'llama-3.3-70b-versatile',
+      },
+      github_models: {
+        baseUrl: 'https://models.inference.ai.azure.com',
+        model: 'gpt-4o-mini',
+      },
+      openai_compatible: {
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+      },
+    };
+    const preset = presetConfig[config.provider] ?? presetConfig.openai_compatible;
+    const effectiveKey =
+      config.apiKey.trim() || (config.provider === 'github_models' ? githubPatFallback?.trim() || '' : '');
+    if (!effectiveKey) {
+      throw new Error(
+        config.provider === 'github_models'
+          ? 'Falta el Token de GitHub (conecta GitHub PAT en Ajustes o pega un token aquí).'
+          : 'Falta tu API Key en Ajustes (Ctrl+,).'
+      );
+    }
+    const base = (config.baseUrl || preset.baseUrl).replace(/\/+$/, '');
     const userContent: unknown =
-      images.length > 0
+      images.length > 0 && config.provider !== 'groq'
         ? [
             { type: 'text', text: userPrompt },
             ...images.map((img) => ({
@@ -235,10 +272,10 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey}`,
+          Authorization: `Bearer ${effectiveKey}`,
         },
         body: JSON.stringify({
-          model: config.model || 'gpt-4o-mini',
+          model: config.model || preset.model,
           temperature: 0.25,
           messages: [
             { role: 'system', content: systemPrompt },
@@ -248,7 +285,7 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
       },
       signal
     );
-    if (!res.ok) throw new Error(`Proveedor IA respondió HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`Proveedor IA (${config.provider}) respondió HTTP ${res.status}`);
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     rawReply = data.choices?.[0]?.message?.content?.trim() || 'Sin respuesta';
   }

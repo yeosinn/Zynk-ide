@@ -2,11 +2,14 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import {
   ArrowDownCircle,
   BookOpen,
+  ChevronDown,
   Code2,
   Copy,
   EyeOff,
   FlaskConical,
+  FolderOpen,
   GitFork,
+  LogOut,
   Minus,
   Play,
   Save,
@@ -28,6 +31,7 @@ export function TitleBar() {
     pureCodeMode,
     editorRightOpen,
     workspaceRoot,
+    recentWorkspaces,
     workspaceActiveFile,
     workspaceFileContents,
     workspaceSavedContents,
@@ -39,6 +43,8 @@ export function TitleBar() {
     setView,
     setCommandPaletteOpen,
     setGitCloneOpen,
+    openLocalFolder,
+    closeWorkspace,
     toggleEditorRightPanel,
     installAppUpdate,
     runCurrentMissionCode,
@@ -50,6 +56,7 @@ export function TitleBar() {
   const t = useT();
 
   const [maximized, setMaximized] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const windowHandleRef = useState<{
     win: Awaited<ReturnType<typeof import('@tauri-apps/api/window')['getCurrentWindow']>> | null;
   }>(() => ({ win: null }))[0];
@@ -72,6 +79,13 @@ export function TitleBar() {
       if (unlisten) unlisten();
     };
   }, [windowHandleRef]);
+
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    const onClose = () => setProjectMenuOpen(false);
+    window.addEventListener('click', onClose);
+    return () => window.removeEventListener('click', onClose);
+  }, [projectMenuOpen]);
 
   const handleMinimize = async () => {
     if (!isTauriEnvironment()) return;
@@ -139,9 +153,11 @@ export function TitleBar() {
       {/* Left: Brand Mark (opens Landing) + Mode Switcher + Breadcrumb */}
       <div className="flex min-w-0 items-center gap-2.5">
         <button
-          onClick={() => setView('landing')}
+          onClick={() =>
+            setView(isTauriEnvironment() ? 'editor' : view === 'landing' ? 'editor' : 'landing')
+          }
           className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded px-1 py-0.5 transition hover:bg-white/[0.06]"
-          title="Open Source showcase"
+          title={isTauriEnvironment() ? 'ZynkIDE' : 'ZynkIDE / Showcase'}
         >
           <svg
             width="16"
@@ -215,17 +231,114 @@ export function TitleBar() {
           </button>
         </div>
 
-        <span className="pointer-events-none truncate text-[11px] text-[var(--text-muted)]">
-          {view === 'landing' && 'Open Source'}
-          {view === 'extensions' && t.navExt}
-          {view === 'social' && t.navSocial}
-          {view === 'learn' &&
-            (learnSubView === 'studio' ? `${t.navLearn} / ${mission.title}` : t.navLearn)}
-          {view === 'editor' &&
-            (folderName
-              ? `${folderName}${activeFileName ? ` / ${activeFileName}` : ''}`
-              : t.noProject)}
-        </span>
+        {view === 'editor' ? (
+          <div className="relative" data-no-drag="true" onClick={(e) => e.stopPropagation()}>
+            <button
+              onClick={() => setProjectMenuOpen((v) => !v)}
+              className="flex max-w-[260px] items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+              title={t.switchProject}
+            >
+              <span className="truncate">
+                {folderName
+                  ? `${folderName}${activeFileName ? ` / ${activeFileName}` : ''}`
+                  : t.noProject}
+              </span>
+              <ChevronDown className="h-3 w-3 shrink-0 opacity-65" />
+            </button>
+
+            {projectMenuOpen && (
+              <div
+                className="fixed left-14 top-10 z-[95] w-72 rounded-xl border p-1.5 text-xs shadow-2xl"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  {t.switchProject}
+                </div>
+                {isTauriEnvironment() && (
+                  <button
+                    onClick={() => {
+                      setProjectMenuOpen(false);
+                      void openLocalFolder();
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition hover:bg-white/[0.06]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <FolderOpen className="h-3.5 w-3.5 text-indigo-400" />
+                      {t.openFolderAction}
+                    </span>
+                    <kbd className="font-mono text-[10px] text-[var(--text-muted)]">Ctrl+O</kbd>
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setProjectMenuOpen(false);
+                    setGitCloneOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition hover:bg-white/[0.06]"
+                >
+                  <GitFork className="h-3.5 w-3.5 text-sky-400" />
+                  <span>{t.cloneBtn} GitHub...</span>
+                </button>
+                {(workspaceRoot || (sshConnected && sshWorkspaceMode)) && (
+                  <button
+                    onClick={() => {
+                      setProjectMenuOpen(false);
+                      closeWorkspace();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-amber-300 transition hover:bg-white/[0.06]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>{t.closeProjectAction}</span>
+                  </button>
+                )}
+
+                {recentWorkspaces.length > 0 && (
+                  <div className="mt-1.5 border-t pt-1.5" style={{ borderColor: 'var(--border-hairline)' }}>
+                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      {t.recentProjects}
+                    </div>
+                    <div className="max-h-48 space-y-0.5 overflow-y-auto">
+                      {recentWorkspaces.slice(0, 7).map((item) => {
+                        const isActive = item.path === workspaceRoot;
+                        return (
+                          <button
+                            key={item.path}
+                            onClick={() => {
+                              setProjectMenuOpen(false);
+                              if (!isActive) void openLocalFolder(item.path);
+                            }}
+                            className={`flex w-full flex-col rounded-md px-2.5 py-1.5 text-left transition ${
+                              isActive
+                                ? 'bg-indigo-500/15 text-indigo-300'
+                                : 'hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <span className="truncate font-medium">{item.name}</span>
+                            <span className="truncate font-mono text-[9.5px] text-[var(--text-muted)]">
+                              {item.path}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <span className="pointer-events-none truncate text-[11px] text-[var(--text-muted)]">
+            {view === 'landing' && 'Open Source'}
+            {view === 'extensions' && t.navExt}
+            {view === 'social' && t.navSocial}
+            {view === 'learn' &&
+              (learnSubView === 'studio' ? `${t.navLearn} / ${mission.title}` : t.navLearn)}
+          </span>
+        )}
       </div>
 
       {/* Drag Spacer */}
@@ -266,14 +379,16 @@ export function TitleBar() {
 
         {view === 'editor' && (
           <div className="mr-2 flex shrink-0 items-center gap-1">
-            <button
-              onClick={() => setGitCloneOpen(true)}
-              className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-              title="GitHub"
-            >
-              <GitFork className="h-3 w-3" />
-              <span className="hidden md:inline">{t.cloneBtn}</span>
-            </button>
+            {!workspaceRoot && !(sshConnected && sshWorkspaceMode) && (
+              <button
+                onClick={() => setGitCloneOpen(true)}
+                className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+                title="GitHub"
+              >
+                <GitFork className="h-3 w-3" />
+                <span className="hidden md:inline">{t.cloneBtn}</span>
+              </button>
+            )}
 
             <button
               onClick={toggleEditorRightPanel}

@@ -2,13 +2,13 @@ use crate::cmd_util::silent_command;
 use serde::Serialize;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
-use crate::workspace::resolve_within_root;
+use crate::workspace::{clean_unc_string, resolve_within_root};
 
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const EXEC_TIMEOUT: Duration = Duration::from_secs(5);
@@ -185,8 +185,10 @@ pub fn run_mission_tests(
 pub fn run_workspace_file(root_path: String, file_path: String) -> Result<ExecutionResponse, String> {
     let runtime = detect_js_runtime()
         .ok_or_else(|| "No se detectó Bun ni Node.js instalado en el sistema.".to_string())?;
-    let root = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
-    let resolved = resolve_within_root(&root_path, &file_path)?;
+    let root_raw = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
+    let resolved_raw = resolve_within_root(&root_path, &file_path)?;
+    let root = PathBuf::from(clean_unc_string(&root_raw));
+    let resolved = PathBuf::from(clean_unc_string(&resolved_raw));
     execute_js_file(&runtime, &resolved, &root)
 }
 
@@ -196,7 +198,8 @@ pub fn run_terminal_command(root_path: String, command_line: String) -> Result<E
     if trimmed.is_empty() {
         return Err("Comando vacío".to_string());
     }
-    let root = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
+    let root_raw = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
+    let root = PathBuf::from(clean_unc_string(&root_raw));
 
     #[cfg(target_os = "windows")]
     let mut cmd = {
@@ -225,8 +228,10 @@ pub fn start_long_process(
 ) -> Result<String, String> {
     let runtime = detect_js_runtime()
         .ok_or_else(|| "No se detectó Bun ni Node.js instalado.".to_string())?;
-    let root = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
-    let resolved = resolve_within_root(&root_path, &file_path)?;
+    let root_raw = fs::canonicalize(&root_path).map_err(|e| format!("Workspace inválido: {e}"))?;
+    let resolved_raw = resolve_within_root(&root_path, &file_path)?;
+    let root = PathBuf::from(clean_unc_string(&root_raw));
+    let resolved = PathBuf::from(clean_unc_string(&resolved_raw));
 
     {
         let mut guard = proc_state.0.lock().map_err(|_| "Lock proceso corrupto".to_string())?;
