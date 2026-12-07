@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
 import type { AiImageAttachment, WorkspaceTreeEntry } from '@zynkide/shared';
 import { Check, ChevronDown, ChevronUp, EyeOff, FileCode2, ImagePlus, Paperclip, RotateCcw, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
-import { runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
+import { applySearchReplaceHunks, runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
 import { readWorkspaceFile } from '../../core/bridge';
 import { useT } from '../../core/i18n';
 import { useZynkStore } from '../../core/store';
@@ -115,7 +115,14 @@ export function AiAgentPanel() {
   const [isDragOver, setIsDragOver] = useState(false);
   const [attachedInlineExtras, setAttachedInlineExtras] = useState<{ name: string; content: string }[]>([]);
   const [pendingPatches, setPendingPatches] = useState<
-    { filename: string; original: string; modified: string }[]
+    {
+      action: 'modify' | 'create' | 'delete' | 'move';
+      filename: string;
+      moveToFilename?: string;
+      original: string;
+      modified: string;
+      warning?: string;
+    }[]
   >([]);
   const [activePatchIdx, setActivePatchIdx] = useState(0);
   const [diffExpanded, setDiffExpanded] = useState(false);
@@ -218,22 +225,74 @@ export function AiAgentPanel() {
         reply.proposedPatches && reply.proposedPatches.length > 0
           ? reply.proposedPatches
           : reply.proposedCode
-            ? [{ filePath: undefined, code: reply.proposedCode }]
+            ? [{ action: 'modify' as const, filePath: undefined, code: reply.proposedCode }]
             : [];
       if (rawList.length > 0) {
         const wsPaths = flattenWorkspacePaths(workspaceTree);
-        const resolvedList: { filename: string; original: string; modified: string }[] = [];
+        const resolvedList: {
+          action: 'modify' | 'create' | 'delete' | 'move';
+          filename: string;
+          moveToFilename?: string;
+          original: string;
+          modified: string;
+          warning?: string;
+        }[] = [];
         for (const item of rawList) {
           const dest = resolvePatchTargetPath(item.filePath, targetFilePath, workspaceRoot, wsPaths);
           if (!dest) continue;
           let orig = workspaceFileContents[dest];
-          if (orig === undefined && workspaceRoot && !dest.startsWith('ssh://')) {
-            orig = await readWorkspaceFile(workspaceRoot, dest).catch(() => '');
+          let existsOnDisk = orig !== undefined;
+          if (!existsOnDisk && workspaceRoot && !dest.startsWith('ssh://')) {
+            try {
+              orig = await readWorkspaceFile(workspaceRoot, dest);
+              existsOnDisk = true;
+            } catch {
+              orig = '';
+              existsOnDisk = false;
+            }
           }
+          orig = orig ?? '';
+
+          if (item.action === 'delete') {
+            resolvedList.push({
+              action: 'delete',
+              filename: dest,
+              original: orig,
+              modified: '',
+            });
+            continue;
+          }
+
+          if (item.action === 'move' && item.moveToPath) {
+            const moveDest = resolvePatchTargetPath(item.moveToPath, null, workspaceRoot, wsPaths);
+            if (!moveDest) continue;
+            resolvedList.push({
+              action: 'move',
+              filename: dest,
+              moveToFilename: moveDest,
+              original: orig,
+              modified: orig,
+            });
+            continue;
+          }
+
+          let nextCode = item.code ?? '';
+          let warning: string | undefined;
+          if (item.hunks && item.hunks.length > 0) {
+            const applied = applySearchReplaceHunks(orig, item.hunks);
+            nextCode = applied.result;
+            if (!applied.ok) {
+              warning = `${applied.failedSearches.length} bloque(s) no coincidieron exactamente`;
+            }
+          }
+
+          const finalAction = !existsOnDisk || item.action === 'create' ? 'create' : 'modify';
           resolvedList.push({
+            action: finalAction,
             filename: dest,
-            original: orig ?? '',
-            modified: item.code,
+            original: orig,
+            modified: nextCode,
+            warning,
           });
         }
         if (resolvedList.length > 0) {
@@ -545,6 +604,7 @@ export function AiAgentPanel() {
                     if (!workspaceActiveFile) return;
                     setPendingPatches([
                       {
+                        action: 'modify',
                         filename: workspaceActiveFile,
                         original: workspaceFileContents[workspaceActiveFile] ?? '',
                         modified: nextCode,
@@ -604,6 +664,17 @@ export function AiAgentPanel() {
             { added: 0, removed: 0 }
           );
           const activeName = activePatch.filename.split(/[/\\]/).pop() ?? activePatch.filename;
+          const activeDestName = activePatch.moveToFilename
+            ? activePatch.moveToFilename.split(/[/\\]/).pop() ?? activePatch.moveToFilename
+            : '';
+          const actionBadge =
+            activePatch.action === 'create'
+              ? { label: 'Nuevo', cls: 'bg-emerald-500/20 text-emerald-300' }
+              : activePatch.action === 'delete'
+                ? { label: 'Eliminar', cls: 'bg-red-500/20 text-red-300' }
+                : activePatch.action === 'move'
+                  ? { label: 'Mover', cls: 'bg-amber-500/20 text-amber-300' }
+                  : null;
           return (
             <div
               className="overflow-hidden rounded-lg border shadow-md"
@@ -617,9 +688,16 @@ export function AiAgentPanel() {
                   <FileCode2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                   <span className="truncate font-mono font-medium text-[var(--text-primary)]">
                     {pendingPatches.length > 1
-                      ? `${pendingPatches.length} archivos`
-                      : activeName}
+                      ? `${pendingPatches.length} cambios`
+                      : activePatch.action === 'move'
+                        ? `${activeName} → ${activeDestName}`
+                        : activeName}
                   </span>
+                  {pendingPatches.length === 1 && actionBadge && (
+                    <span className={`rounded px-1 font-mono text-[9.5px] ${actionBadge.cls}`}>
+                      {actionBadge.label}
+                    </span>
+                  )}
                   <span className="rounded bg-emerald-500/15 px-1 font-mono text-[10px] text-emerald-300">
                     +{totals.added}
                   </span>
@@ -653,7 +731,12 @@ export function AiAgentPanel() {
                     type="button"
                     onClick={async () => {
                       await applyMultiAiPatchesToWorkspace(
-                        pendingPatches.map((p) => ({ filePath: p.filename, content: p.modified }))
+                        pendingPatches.map((p) => ({
+                          action: p.action,
+                          filePath: p.filename,
+                          moveToPath: p.moveToFilename,
+                          content: p.modified,
+                        }))
                       );
                       setPendingPatches([]);
                       setDiffExpanded(false);
@@ -665,6 +748,11 @@ export function AiAgentPanel() {
                   </button>
                 </div>
               </div>
+              {activePatch.warning && (
+                <div className="border-t border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[10px] text-amber-300">
+                  Aviso: {activePatch.warning}. Revisa el Diff antes de aceptar.
+                </div>
+              )}
 
               {pendingPatches.length > 1 && (
                 <div

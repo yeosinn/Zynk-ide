@@ -149,7 +149,8 @@ pub fn run() {
             runner::run_workspace_file,
             runner::run_terminal_command,
             runner::start_long_process,
-            runner::stop_long_process
+            runner::stop_long_process,
+            runner::detect_toolchains
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

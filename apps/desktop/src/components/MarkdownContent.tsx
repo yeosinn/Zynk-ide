@@ -199,7 +199,11 @@ function CodeBlockCard({
   onProposeCode?: (code: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const lines = code.split('\n');
+  const isZynkDirective = lang === 'zynk_patch' || lang === 'zynk_edit';
+  const cleanedCode = isZynkDirective
+    ? code.replace(/<<<(?:END_)?ZYNK_[A-Z_]+>>>/g, '').trim()
+    : code;
+  const lines = cleanedCode.split('\n');
   const isDiff = lang === 'diff';
   const showApply =
     canProposeChange &&
@@ -209,7 +213,7 @@ function CodeBlockCard({
     lines.length >= 4;
 
   const handleCopy = () => {
-    void navigator.clipboard.writeText(code);
+    void navigator.clipboard.writeText(cleanedCode);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1400);
   };
@@ -226,17 +230,19 @@ function CodeBlockCard({
         className="flex items-center justify-between border-b px-2.5 py-1 text-[10px]"
         style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'rgba(255,255,255,0.025)' }}
       >
-        <span className="font-mono uppercase tracking-wide text-[var(--text-muted)]">{lang}</span>
+        <span className="font-mono uppercase tracking-wide text-[var(--text-muted)]">
+          {isZynkDirective ? 'cambio propuesto' : lang}
+        </span>
         <div className="flex items-center gap-1.5">
           {showApply && (
             <button
               type="button"
-              onClick={() => onProposeCode(code)}
+              onClick={() => onProposeCode(cleanedCode)}
               className="flex items-center gap-1 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300 transition hover:bg-indigo-500/35"
               title="Revisar y aplicar este bloque en el archivo activo"
             >
               <Wand2 className="h-2.5 w-2.5" />
-              Aplicar al editor
+              Revisar diff
             </button>
           )}
           <button

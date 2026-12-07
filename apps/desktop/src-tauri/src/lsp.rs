@@ -41,6 +41,10 @@ pub fn lsp_detect_servers() -> Vec<LspServerProbe> {
         ("rust", "Rust", "rust-analyzer"),
         ("python", "Python", "pyright-langserver"),
         ("go", "Go", "gopls"),
+        ("cpp", "C / C++ (clangd)", "clangd"),
+        ("cmake", "CMake", "cmake-language-server"),
+        ("kotlin", "Kotlin / Android", "kotlin-language-server"),
+        ("java", "Java / Gradle", "jdtls"),
     ];
     candidates
         .iter()
@@ -115,13 +119,23 @@ pub fn lsp_document_symbols(
 ) -> Result<Vec<LspSymbolInfo>, String> {
     if !matches!(
         command.as_str(),
-        "rust-analyzer" | "pyright-langserver" | "typescript-language-server" | "gopls"
+        "rust-analyzer"
+            | "pyright-langserver"
+            | "typescript-language-server"
+            | "gopls"
+            | "clangd"
+            | "cmake-language-server"
+            | "kotlin-language-server"
+            | "jdtls"
     ) {
         return Err("Servidor LSP no permitido".to_string());
     }
 
     let mut cmd = silent_command(&command);
-    if command == "pyright-langserver" || command == "typescript-language-server" {
+    if matches!(
+        command.as_str(),
+        "pyright-langserver" | "typescript-language-server" | "cmake-language-server"
+    ) {
         cmd.arg("--stdio");
     }
 
@@ -208,4 +222,19 @@ pub fn lsp_document_symbols(
         flatten_symbols(arr, &mut symbols);
     }
     Ok(symbols)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_extended_lsp_catalog() {
+        let probes = lsp_detect_servers();
+        let ids: Vec<&str> = probes.iter().map(|p| p.id.as_str()).collect();
+        assert!(ids.contains(&"cpp"));
+        assert!(ids.contains(&"cmake"));
+        assert!(ids.contains(&"kotlin"));
+        assert!(ids.contains(&"java"));
+    }
 }

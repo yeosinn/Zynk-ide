@@ -44,6 +44,7 @@ export function ExtensionsView() {
     marketplaceExtensions,
     busyExtensionSlugs,
     lspServers,
+    toolchains,
     currentUser,
     setThemeById,
     setIconStyle,
@@ -81,7 +82,9 @@ export function ExtensionsView() {
   const [extName, setExtName] = useState('Mi Primera Extensión');
   const [extId, setExtId] = useState('comunidad.mi-plugin');
   const [extDesc, setExtDesc] = useState('Comando rápido personalizado para ZynkIDE');
-  const [extTemplate, setExtTemplate] = useState<'plugin-js' | 'skill-mcp' | 'theme-snippets'>('plugin-js');
+  const [extTemplate, setExtTemplate] = useState<
+    'plugin-js' | 'skill-mcp' | 'theme-snippets' | 'cmake-cpp' | 'android-gradle'
+  >('plugin-js');
   const [creating, setCreating] = useState(false);
 
   const handleUploadThemeFile = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -821,6 +824,23 @@ export function ExtensionsView() {
                       </div>
                     ))}
                   </div>
+                  {toolchains.length > 0 && (
+                    <div className="space-y-1.5 border-t pt-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+                      <div className="text-[10.5px] font-semibold text-[var(--text-primary)]">
+                        Compiladores y Toolchains del equipo
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                        {toolchains.map((tc) => (
+                          <div key={tc.id} className="flex items-center justify-between font-mono text-[10.5px]">
+                            <span className="text-[var(--text-secondary)]">{tc.name}</span>
+                            <span className={tc.available ? 'text-emerald-400' : 'text-[var(--text-muted)]'}>
+                              {tc.available ? 'OK' : 'No'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </section>
@@ -873,14 +893,55 @@ export function ExtensionsView() {
                 <label className="text-[var(--text-secondary)]">Plantilla</label>
                 <select
                   value={extTemplate}
-                  onChange={(e) => setExtTemplate(e.target.value as 'plugin-js' | 'skill-mcp' | 'theme-snippets')}
+                  onChange={(e) =>
+                    setExtTemplate(
+                      e.target.value as 'plugin-js' | 'skill-mcp' | 'theme-snippets' | 'cmake-cpp' | 'android-gradle'
+                    )
+                  }
                   className="w-full rounded border px-2.5 py-1.5 outline-none"
                   style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                 >
                   <option value="plugin-js">Plugin JS interactivo (API zynk.* + Ctrl+K)</option>
+                  <option value="cmake-cpp">Pack CMake & C/C++ (Configure + Build + CTest)</option>
+                  <option value="android-gradle">Pack Android Gradle & ADB (APK Debug + Logcat)</option>
                   <option value="skill-mcp">Skill IA estilo Antigravity (SKILL.md)</option>
                   <option value="theme-snippets">Tema personalizado + Snippets JSON</option>
                 </select>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <button
+                  type="button"
+                  disabled={creating || installedIds.has('zynk.cmake-cpp-helper')}
+                  onClick={() =>
+                    void createAndOpenExtension({
+                      extId: 'zynk.cmake-cpp-helper',
+                      name: 'CMake & C/C++ Helper',
+                      description: 'Comandos 1-clic para cmake configure, build y ctest.',
+                      templateKind: 'cmake-cpp',
+                    })
+                  }
+                  className="rounded border border-[var(--border-hairline)] px-2 py-1 text-[10.5px] text-[var(--text-secondary)] hover:border-indigo-500/50 hover:text-[var(--text-primary)] disabled:opacity-45"
+                >
+                  {installedIds.has('zynk.cmake-cpp-helper') ? 'CMake Pack activo' : '+ Instalar Pack CMake / C++'}
+                </button>
+                <button
+                  type="button"
+                  disabled={creating || installedIds.has('zynk.android-gradle-helper')}
+                  onClick={() =>
+                    void createAndOpenExtension({
+                      extId: 'zynk.android-gradle-helper',
+                      name: 'Android Gradle & ADB Helper',
+                      description: 'APK Debug, installDebug y comandos ADB / Logcat.',
+                      templateKind: 'android-gradle',
+                    })
+                  }
+                  className="rounded border border-[var(--border-hairline)] px-2 py-1 text-[10.5px] text-[var(--text-secondary)] hover:border-indigo-500/50 hover:text-[var(--text-primary)] disabled:opacity-45"
+                >
+                  {installedIds.has('zynk.android-gradle-helper')
+                    ? 'Android Pack activo'
+                    : '+ Instalar Pack Android Gradle/ADB'}
+                </button>
               </div>
 
               <button
@@ -898,10 +959,10 @@ export function ExtensionsView() {
             >
                 <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
                   <FileCode2 className="h-4 w-4 text-emerald-400" />
-                  SDK rápido `zynk.*` v3 para creadores
+                  SDK rápido `zynk.*` v4 para creadores
                 </div>
                 <p className="text-[var(--text-secondary)]">
-                  Usa <code>zynk.commands</code>, <code>zynk.editor</code>, <code>zynk.statusBar</code>, <code>zynk.menus.registerEditorAction</code> y <code>zynk.console</code>. Al crear una extensión se guarda en <code>~/.zynkide/extensions/</code> (o en el navegador en modo Web) y puedes publicarla al Marketplace o abrir su carpeta desde <strong>Instaladas</strong>.
+                  Usa <code>zynk.commands</code>, <code>zynk.editor</code>, <code>zynk.workspace.readFile/writeFile/findFiles</code>, <code>zynk.diagnostics.set</code>, <code>zynk.toolchains.list</code>, <code>zynk.tasks.run</code> y <code>zynk.statusBar</code>. Nota: los plugins JVM nativos de Android Studio (`.jar`) no son compatibles por usar JVM/IntelliJ, pero con el Pack Android Gradle/ADB puedes compilar y depurar con Gradle y `adb`.
                 </p>
                 <pre
                   className="selectable-text overflow-x-auto rounded border p-3 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]"

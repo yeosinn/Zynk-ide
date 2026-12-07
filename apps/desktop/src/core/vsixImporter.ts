@@ -42,10 +42,21 @@ export async function importVsixPackage(file: File): Promise<InstalledZynkExtens
   const themePaths: string[] = [];
   const snippetPaths: string[] = [];
 
+  const findZipFile = (relPath: string) => {
+    const clean = relPath.replace(/^\.\//, '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const exact = `${rootPrefix}${clean}`;
+    return (
+      zip.file(exact) ??
+      Object.values(zip.files).find(
+        (f) => !f.dir && f.name.toLowerCase() === exact.toLowerCase()
+      )
+    );
+  };
+
   for (const t of pkg.contributes?.themes ?? []) {
     if (!t.path) continue;
-    const cleanRel = t.path.replace(/^\.\//, '');
-    const entry = zip.file(`${rootPrefix}${cleanRel}`);
+    const cleanRel = t.path.replace(/^\.\//, '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const entry = findZipFile(cleanRel);
     if (entry) {
       files[cleanRel] = await entry.async('string');
       themePaths.push(`./${cleanRel}`);
@@ -54,8 +65,8 @@ export async function importVsixPackage(file: File): Promise<InstalledZynkExtens
 
   for (const s of pkg.contributes?.snippets ?? []) {
     if (!s.path) continue;
-    const cleanRel = s.path.replace(/^\.\//, '');
-    const entry = zip.file(`${rootPrefix}${cleanRel}`);
+    const cleanRel = s.path.replace(/^\.\//, '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const entry = findZipFile(cleanRel);
     if (entry) {
       files[cleanRel] = await entry.async('string');
       snippetPaths.push(`./${cleanRel}`);

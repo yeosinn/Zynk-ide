@@ -1,8 +1,16 @@
 import type { AiImageAttachment, AiTutorConfig, DiscoveredSkill } from '@zynkide/shared';
 
+export interface SearchReplaceHunk {
+  search: string;
+  replace: string;
+}
+
 export interface ProposedAiPatchItem {
+  action: 'modify' | 'create' | 'delete' | 'move';
   filePath?: string;
-  code: string;
+  moveToPath?: string;
+  code?: string;
+  hunks?: SearchReplaceHunk[];
 }
 
 export interface AiChatMessage {
@@ -25,33 +33,256 @@ const AGENT_SYSTEM = `Eres Zynk Agent, un ingeniero asistente integrado en ZynkI
 Reglas:
 1. Responde en español claro, directo y bien estructurado en Markdown.
 2. Analiza el archivo activo, los archivos adjuntos, errores y capturas de pantalla si las hay.
-3. SIEMPRE que el usuario pida modificar, corregir, cambiar, refactorizar, mejorar o proponer un diff/arreglo en un archivo, explica brevemente los cambios y DEBES devolver cada archivo COMPLETO actualizado dentro de estos delimitadores exactos (sin abreviar con "// ..."):
+3. SIEMPRE que el usuario pida modificar, poner, quitar o mover código/archivos, explica brevemente los cambios y usa EXCLUSIVAMENTE estas etiquetas (NUNCA las metas dentro de bloques \`\`\`markdown ni uses \`\`\`zynk_patch):
+   - Edición quirúrgica para poner, quitar o mover bloques en archivos existentes (preferida en archivos medianos/largos):
+<<<ZYNK_EDIT file="ruta/relativa/del/archivo.ts">>>
+<<<SEARCH>>>
+líneas exactas actuales a sustituir o eliminar
+===
+líneas nuevas (déjalo vacío para quitar ese código)
+<<<REPLACE>>>
+<<<END_ZYNK_EDIT>>>
+   - Reescritura completa o creación de archivo nuevo (sin abreviar con "// ..."):
 <<<ZYNK_PATCH file="ruta/relativa/del/archivo.ts">>>
-...código completo del archivo...
+código completo del archivo
 <<<END_ZYNK_PATCH>>>
-(Si editas varios archivos relacionados a la vez, emite un bloque <<<ZYNK_PATCH file="...">>> ... <<<END_ZYNK_PATCH>>> por cada archivo modificado).
-4. No entregues solo un \`\`\`diff parcial cuando te pidan cambios aplicables: entrega los archivos completos en <<<ZYNK_PATCH>>> para que el usuario pueda Aceptar o Rechazar con 1 clic.
-5. Si el usuario solo hace una pregunta conceptual o de explicación, responde sin emitir ZYNK_PATCH.`;
+   - Mover o renombrar archivo / eliminar archivo obsoleto:
+<<<ZYNK_MOVE from="origen.ts" to="destino.ts">>>
+<<<ZYNK_DELETE file="obsoleto.ts">>>
+4. Para mover código de un archivo A a un archivo B, emite un ZYNK_EDIT en A (quitar) y otro ZYNK_EDIT o ZYNK_PATCH en B (poner).
+5. Si el usuario solo hace una pregunta conceptual o de explicación, responde sin emitir etiquetas ZYNK_*.`;
 
-export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
-  const patches: ProposedAiPatchItem[] = [];
-  const regex =
-    /<<<ZYNK_PATCH(?:\s+file=["']([^"']+)["'])?\s*>>>\s*([\s\S]*?)\s*(?:<<<END_ZYNK_PATCH>>>|$)/g;
-  for (const m of text.matchAll(regex)) {
-    const filePath = m[1]?.trim() || undefined;
-    const rawCode = (m[2] ?? '')
-      .replace(/^```[a-zA-Z0-9_-]*\r?\n/, '')
-      .replace(/\r?\n```$/, '')
-      .trim();
-    if (rawCode) {
-      patches.push({ filePath, code: rawCode });
+function normalizeEol(s: string): string {
+  return s.replace(/\r\n/g, '\n');
+}
+
+function stripOuterFences(raw: string): string {
+  return raw
+    .replace(/^```[a-zA-Z0-9_-]*\r?\n/, '')
+    .replace(/\r?\n```$/, '')
+    .trim();
+}
+
+function parseEditHunks(body: string): SearchReplaceHunk[] {
+  const hunks: SearchReplaceHunk[] = [];
+  const norm = normalizeEol(body);
+  const rx = /<<<SEARCH>>>\n?([\s\S]*?)\n?===\n?([\s\S]*?)\n?<<<REPLACE>>>/g;
+  for (const m of norm.matchAll(rx)) {
+    hunks.push({
+      search: m[1].replace(/\n$/, ''),
+      replace: m[2].replace(/\n$/, ''),
+    });
+  }
+  if (hunks.length > 0) return hunks;
+
+  // Fallback syntax tolerance: <<<SEARCH>>> ... <<<REPLACE>>> ... <<<END>>>
+  const rxAlt = /<<<SEARCH>>>\n?([\s\S]*?)\n?<<<REPLACE>>>\n?([\s\S]*?)\n?(?:<<<END>>>|$)/g;
+  for (const m of norm.matchAll(rxAlt)) {
+    hunks.push({
+      search: m[1].replace(/\n$/, ''),
+      replace: m[2].replace(/\n$/, ''),
+    });
+  }
+  return hunks;
+}
+
+/**
+ * Applies surgical search/replace hunks with exact + whitespace-tolerant matching.
+ */
+export function applySearchReplaceHunks(
+  original: string,
+  hunks: SearchReplaceHunk[]
+): { ok: boolean; result: string; appliedCount: number; failedSearches: string[] } {
+  const useCrlf = original.includes('\r\n');
+  let cur = normalizeEol(original);
+  let appliedCount = 0;
+  const failedSearches: string[] = [];
+
+  for (const h of hunks) {
+    const search = normalizeEol(h.search);
+    const replace = normalizeEol(h.replace);
+
+    if (!search.trim()) {
+      if (replace) {
+        cur = cur.endsWith('\n') || cur === '' ? `${cur}${replace}` : `${cur}\n${replace}`;
+        appliedCount++;
+      }
+      continue;
+    }
+
+    const exactIdx = cur.indexOf(search);
+    if (exactIdx !== -1) {
+      const before = cur.slice(0, exactIdx);
+      const after = cur.slice(exactIdx + search.length);
+      cur =
+        !replace && before.endsWith('\n') && after.startsWith('\n')
+          ? `${before}${after.slice(1)}`
+          : `${before}${replace}${after}`;
+      appliedCount++;
+      continue;
+    }
+
+    // Fallback: line-by-line match ignoring trailing spaces, then ignoring leading indent
+    const curLines = cur.split('\n');
+    const searchLines = search.split('\n');
+    const matchStart = (ignoreIndent: boolean): number => {
+      if (searchLines.length === 0 || searchLines.length > curLines.length) return -1;
+      for (let i = 0; i <= curLines.length - searchLines.length; i++) {
+        let allMatch = true;
+        for (let j = 0; j < searchLines.length; j++) {
+          const a = ignoreIndent ? curLines[i + j].trim() : curLines[i + j].trimEnd();
+          const b = ignoreIndent ? searchLines[j].trim() : searchLines[j].trimEnd();
+          if (a !== b) {
+            allMatch = false;
+            break;
+          }
+        }
+        if (allMatch) return i;
+      }
+      return -1;
+    };
+
+    let idx = matchStart(false);
+    if (idx < 0) idx = matchStart(true);
+
+    if (idx >= 0) {
+      const repLines = replace === '' ? [] : replace.split('\n');
+      curLines.splice(idx, searchLines.length, ...repLines);
+      cur = curLines.join('\n');
+      appliedCount++;
+    } else {
+      failedSearches.push(search.slice(0, 80));
     }
   }
-  return patches;
+
+  return {
+    ok: failedSearches.length === 0 && appliedCount > 0,
+    result: useCrlf ? cur.replace(/\n/g, '\r\n') : cur,
+    appliedCount,
+    failedSearches,
+  };
+}
+
+export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
+  const entries: { index: number; item: ProposedAiPatchItem }[] = [];
+  const norm = normalizeEol(text);
+
+  const fullTagRx =
+    /<<<ZYNK_(?:PATCH|CREATE)(?:\s+file=["']([^"']+)["'])?\s*>>>\s*([\s\S]*?)\s*(?:<<<END_ZYNK_(?:PATCH|CREATE)>>>|$)/g;
+  for (const m of norm.matchAll(fullTagRx)) {
+    const filePath = m[1]?.trim() || undefined;
+    const rawCode = stripOuterFences(m[2] ?? '');
+    if (rawCode) {
+      entries.push({
+        index: m.index ?? 0,
+        item: {
+          action: m[0].includes('ZYNK_CREATE') ? 'create' : 'modify',
+          filePath,
+          code: rawCode,
+        },
+      });
+    }
+  }
+
+  // Tolerate models that emit fenced ```zynk_patch (with or without <<<END_ZYNK_PATCH>>>)
+  const fencedPatchRx =
+    /```[ \t]*zynk_patch(?:[ \t]+(?:file=["']?([^"'\n`]+)["']?|([^\n`]+)))?\n([\s\S]*?)(?:<<<END_ZYNK_PATCH>>>\s*(?:```)?|```|$)/gi;
+  for (const m of norm.matchAll(fencedPatchRx)) {
+    const filePath = (m[1] || m[2])?.trim() || undefined;
+    const rawCode = (m[3] ?? '')
+      .replace(/<<<END_ZYNK_PATCH>>>[\s\S]*$/i, '')
+      .replace(/```\s*$/, '')
+      .trim();
+    if (rawCode && !entries.some((e) => e.item.code === rawCode)) {
+      entries.push({
+        index: m.index ?? 0,
+        item: { action: 'modify', filePath, code: rawCode },
+      });
+    }
+  }
+
+  // Surgical hunks (<<<ZYNK_EDIT file="...">>> or fenced ```zynk_edit)
+  const editTagRx =
+    /<<<ZYNK_EDIT(?:\s+file=["']([^"']+)["'])?\s*>>>\s*([\s\S]*?)\s*(?:<<<END_ZYNK_EDIT>>>|$)/g;
+  for (const m of norm.matchAll(editTagRx)) {
+    const hunks = parseEditHunks(m[2] ?? '');
+    if (hunks.length > 0) {
+      entries.push({
+        index: m.index ?? 0,
+        item: {
+          action: 'modify',
+          filePath: m[1]?.trim() || undefined,
+          hunks,
+        },
+      });
+    }
+  }
+
+  const fencedEditRx =
+    /```[ \t]*zynk_edit(?:[ \t]+(?:file=["']?([^"'\n`]+)["']?))?\n([\s\S]*?)(?:<<<END_ZYNK_EDIT>>>\s*(?:```)?|```|$)/gi;
+  for (const m of norm.matchAll(fencedEditRx)) {
+    const hunks = parseEditHunks((m[2] ?? '').replace(/<<<END_ZYNK_EDIT>>>[\s\S]*$/i, ''));
+    if (hunks.length > 0) {
+      entries.push({
+        index: m.index ?? 0,
+        item: {
+          action: 'modify',
+          filePath: m[1]?.trim() || undefined,
+          hunks,
+        },
+      });
+    }
+  }
+
+  // Delete file directives
+  const deleteRx =
+    /<<<ZYNK_DELETE\s+file=["']([^"']+)["']\s*>>>(?:\s*<<<END_ZYNK_DELETE>>>)?/g;
+  for (const m of norm.matchAll(deleteRx)) {
+    const filePath = m[1]?.trim();
+    if (filePath) {
+      entries.push({
+        index: m.index ?? 0,
+        item: { action: 'delete', filePath },
+      });
+    }
+  }
+
+  // Move / rename file directives
+  const moveRx =
+    /<<<ZYNK_MOVE\s+from=["']([^"']+)["']\s+to=["']([^"']+)["']\s*>>>(?:\s*<<<END_ZYNK_MOVE>>>)?/g;
+  for (const m of norm.matchAll(moveRx)) {
+    const from = m[1]?.trim();
+    const to = m[2]?.trim();
+    if (from && to) {
+      entries.push({
+        index: m.index ?? 0,
+        item: { action: 'move', filePath: from, moveToPath: to },
+      });
+    }
+  }
+
+  return entries.sort((a, b) => a.index - b.index).map((e) => e.item);
+}
+
+export function stripZynkDirectivesFromText(text: string): string {
+  return normalizeEol(text)
+    .replace(
+      /<<<ZYNK_(?:PATCH|CREATE|EDIT)(?:\s+file=["'][^"']+["'])?\s*>>>[\s\S]*?(?:<<<END_ZYNK_(?:PATCH|CREATE|EDIT)>>>|$)/g,
+      ''
+    )
+    .replace(
+      /```[ \t]*zynk_(?:patch|edit)[^\n]*\n[\s\S]*?(?:<<<END_ZYNK_(?:PATCH|EDIT)>>>\s*(?:```)?|```|$)/gi,
+      ''
+    )
+    .replace(/<<<ZYNK_DELETE\s+file=["'][^"']+["']\s*>>>(?:\s*<<<END_ZYNK_DELETE>>>)?/g, '')
+    .replace(/<<<ZYNK_MOVE\s+from=["'][^"']+["']\s+to=["'][^"']+["']\s*>>>(?:\s*<<<END_ZYNK_MOVE>>>)?/g, '')
+    .replace(/<<<(?:END_)?ZYNK_[A-Z_]+>>>/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 export function extractProposedPatch(text: string): string | undefined {
-  return extractProposedPatches(text)[0]?.code;
+  return extractProposedPatches(text).find((p) => p.code)?.code;
 }
 
 async function fetchWithRetry(
@@ -472,17 +703,15 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
   }
 
   const proposedPatches = mode === 'agent' ? extractProposedPatches(rawReply) : [];
-  const proposedCode = proposedPatches[0]?.code;
-  const cleanText = rawReply
-    .replace(/<<<ZYNK_PATCH(?:\s+file=["'][^"']+["'])?\s*>>>[\s\S]*?(?:<<<END_ZYNK_PATCH>>>|$)/g, '')
-    .trim();
+  const proposedCode = proposedPatches.find((p) => p.code)?.code;
+  const cleanText = mode === 'agent' ? stripZynkDirectivesFromText(rawReply) : rawReply;
 
   return {
     role: 'assistant',
     content:
       cleanText ||
       (proposedPatches.length > 0
-        ? `He preparado ${proposedPatches.length === 1 ? 'un cambio aplicable' : `${proposedPatches.length} archivos modificados`}. Revísalos y pulsa Aceptar o Rechazar.`
+        ? `He preparado ${proposedPatches.length === 1 ? 'un cambio aplicable' : `${proposedPatches.length} cambios aplicables`}. Revísalos arriba del cuadro de texto y pulsa Aceptar o Rechazar.`
         : rawReply),
     proposedCode,
     proposedPatches: proposedPatches.length > 0 ? proposedPatches : undefined,

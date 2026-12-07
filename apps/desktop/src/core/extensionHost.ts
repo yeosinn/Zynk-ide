@@ -5,6 +5,8 @@ import type {
   ExtensionLogEntry,
   ExtensionStatusBadge,
   InstalledZynkExtension,
+  ToolchainProbe,
+  WorkspaceProblemItem,
 } from '@zynkide/shared';
 import { registerMonacoTheme } from './monacoSetup';
 import { parseVsCodeThemeJson, type ZynkThemeDefinition } from './themes';
@@ -24,9 +26,13 @@ export interface ExtensionHostContext {
   insertAtCursor: (text: string) => void;
   setActiveContent: (content: string) => void;
   listFiles: () => string[];
+  readFile?: (relOrAbsPath: string) => Promise<string | null>;
+  writeFile?: (relOrAbsPath: string, content: string) => Promise<void>;
+  getToolchains?: () => ToolchainProbe[];
   showToast: (tone: 'info' | 'success' | 'error', msg: string) => void;
   showOutput: (title: string, text: string) => void;
   runTask: (cmd: string) => void;
+  onDiagnosticsChange?: (problems: WorkspaceProblemItem[]) => void;
 }
 
 export interface ExtensionHostActivationResult {
@@ -36,6 +42,7 @@ export interface ExtensionHostActivationResult {
   contributedSkills: DiscoveredSkill[];
   statusBadges: ExtensionStatusBadge[];
   editorActions: ExtensionEditorAction[];
+  diagnostics: WorkspaceProblemItem[];
   logs: ExtensionLogEntry[];
 }
 
@@ -57,7 +64,18 @@ export function activateZynkExtensions(
   const contributedSkills: DiscoveredSkill[] = [];
   const statusBadges: ExtensionStatusBadge[] = [];
   const editorActions: ExtensionEditorAction[] = [];
+  const diagnostics: WorkspaceProblemItem[] = [];
+  const diagnosticsByOwner = new Map<string, WorkspaceProblemItem[]>();
   const logs: ExtensionLogEntry[] = [];
+
+  const emitDiagnostics = () => {
+    const merged: WorkspaceProblemItem[] = [];
+    for (const list of diagnosticsByOwner.values()) {
+      merged.push(...list);
+    }
+    diagnostics.splice(0, diagnostics.length, ...merged);
+    ctx.onDiagnosticsChange?.(merged);
+  };
 
   const pushLog = (extId: string, level: ExtensionLogEntry['level'], message: string) => {
     logs.push({
@@ -114,8 +132,10 @@ export function activateZynkExtensions(
       });
     }
 
-    // 4. Sandboxed JavaScript Extension Runtime (`zynk.*` SDK v3)
-    if (ext.mainCode && hasPermission(ext, 'commands:register')) {
+    // 4. Sandboxed JavaScript Extension Runtime (`zynk.*` SDK v4)
+    const entryMain = ext.manifest.main?.replace(/^\.\//, '').replace(/\\/g, '/');
+    const resolvedCode = ext.mainCode ?? (entryMain ? ext.files[entryMain] : undefined);
+    if (resolvedCode && (hasPermission(ext, 'commands:register') || Boolean(ext.manifest.main))) {
       try {
         const sandboxApi = {
           commands: {
@@ -185,6 +205,62 @@ export function activateZynkExtensions(
               }
               return ctx.listFiles();
             },
+            findFiles: (fragment: string) => {
+              if (!hasPermission(ext, 'workspace:read')) {
+                throw new Error(`La extensión ${ext.manifest.id} no tiene permiso workspace:read`);
+              }
+              const q = String(fragment ?? '').toLowerCase();
+              return ctx.listFiles().filter((p) => !q || p.toLowerCase().includes(q));
+            },
+            readFile: async (targetPath: string) => {
+              if (!hasPermission(ext, 'workspace:read')) {
+                throw new Error(`La extensión ${ext.manifest.id} no tiene permiso workspace:read`);
+              }
+              return ctx.readFile ? ctx.readFile(targetPath) : null;
+            },
+            writeFile: async (targetPath: string, content: string) => {
+              if (!hasPermission(ext, 'workspace:write')) {
+                throw new Error(`La extensión ${ext.manifest.id} no tiene permiso workspace:write`);
+              }
+              if (ctx.writeFile) {
+                await ctx.writeFile(targetPath, content);
+              }
+            },
+          },
+          diagnostics: {
+            set: (
+              owner: string,
+              items: {
+                filePath: string;
+                severity?: 'error' | 'warning';
+                message: string;
+                line?: number;
+                column?: number;
+                code?: string;
+              }[]
+            ) => {
+              const key = `${ext.manifest.id}:${owner || 'default'}`;
+              const mapped: WorkspaceProblemItem[] = (Array.isArray(items) ? items : []).map((it, idx) => ({
+                id: `${key}:${idx}:${it.line ?? 1}`,
+                filePath: it.filePath,
+                fileName: it.filePath.split(/[/\\]/).pop() ?? it.filePath,
+                severity: it.severity === 'warning' ? 'warning' : 'error',
+                message: it.message,
+                code: it.code,
+                line: Math.max(1, it.line ?? 1),
+                column: Math.max(1, it.column ?? 1),
+              }));
+              diagnosticsByOwner.set(key, mapped);
+              emitDiagnostics();
+            },
+            clear: (owner?: string) => {
+              const key = `${ext.manifest.id}:${owner || 'default'}`;
+              diagnosticsByOwner.delete(key);
+              emitDiagnostics();
+            },
+          },
+          toolchains: {
+            list: () => ctx.getToolchains?.() ?? [],
           },
           statusBar: {
             setBadge: (def: { label: string; commandId?: string; tooltip?: string }) => {
@@ -215,7 +291,6 @@ export function activateZynkExtensions(
           },
           ui: {
             showToast: (tone: 'info' | 'success' | 'error', msg: string) => {
-              if (!hasPermission(ext, 'toast')) return;
               ctx.showToast(tone, msg);
             },
             showOutput: (title: string, text: string) => {
@@ -237,7 +312,7 @@ export function activateZynkExtensions(
           },
         };
 
-        const jsBody = ext.mainCode
+        const jsBody = resolvedCode
           .replace(/export\s+default\s+function\s+activate/g, 'function activate')
           .replace(/export\s+function\s+activate/g, 'function activate')
           .replace(/export\s+default\s+activate\s*;?/g, '')
@@ -269,6 +344,7 @@ export function activateZynkExtensions(
     contributedSkills,
     statusBadges,
     editorActions,
+    diagnostics,
     logs,
   };
 }

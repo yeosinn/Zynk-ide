@@ -1240,6 +1240,117 @@ async function seedOfficialExtensions(): Promise<void> {
 }`,
       },
     },
+    {
+      slug: 'zynk.cmake-cpp-helper',
+      name: 'CMake & C/C++ Helper',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Configura, compila y ejecuta tests CMake desde Ctrl+K o la barra inferior (requiere cmake en PATH).',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.cmake-cpp-helper',
+        name: 'CMake & C/C++ Helper',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Soporte rápido CMake configure / build / ctest y plantillas CMakeLists.txt.',
+        category: 'commands',
+        permissions: ['workspace:read', 'editor:write', 'commands:register', 'tasks:run', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.cmake-cpp-helper',
+          name: 'CMake & C/C++ Helper',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Configura, compila y ejecuta tests CMake.',
+          category: 'commands',
+          permissions: ['workspace:read', 'editor:write', 'commands:register', 'tasks:run', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  zynk.commands.register({
+    id: 'configure',
+    title: 'CMake: Configurar (cmake -S . -B build)',
+    run: () => zynk.tasks.run('cmake -S . -B build')
+  });
+  zynk.commands.register({
+    id: 'build',
+    title: 'CMake: Compilar (cmake --build build)',
+    run: () => zynk.tasks.run('cmake --build build')
+  });
+  zynk.commands.register({
+    id: 'test',
+    title: 'CMake: Ejecutar tests (ctest)',
+    run: () => zynk.tasks.run('ctest --test-dir build --output-on-failure')
+  });
+  zynk.commands.register({
+    id: 'template',
+    title: 'CMake: Insertar CMakeLists.txt inicial',
+    run: () => {
+      zynk.editor.insertAtCursor('cmake_minimum_required(VERSION 3.20)\\nproject(App LANGUAGES CXX)\\nset(CMAKE_CXX_STANDARD 20)\\nadd_executable(app src/main.cpp)\\n');
+      zynk.ui.showToast('success', 'CMakeLists.txt insertado');
+    }
+  });
+  zynk.statusBar.setBadge({ label: 'CMake', commandId: 'build', tooltip: 'Compilar proyecto CMake' });
+}`,
+      },
+    },
+    {
+      slug: 'zynk.android-gradle-helper',
+      name: 'Android Gradle & ADB Helper',
+      author: 'zynk-team',
+      version: '1.0.0',
+      description: 'Compila APK Debug con Gradle, lista dispositivos ADB y consulta Logcat sin Android Studio pesado.',
+      category: 'commands',
+      manifest: {
+        id: 'zynk.android-gradle-helper',
+        name: 'Android Gradle & ADB Helper',
+        version: '1.0.0',
+        author: 'zynk-team',
+        description: 'Flujo ligero Android Gradle + ADB para ZynkIDE.',
+        category: 'commands',
+        permissions: ['workspace:read', 'commands:register', 'tasks:run', 'toast'],
+        main: './index.js',
+      },
+      files: {
+        'zynk-extension.json': JSON.stringify({
+          id: 'zynk.android-gradle-helper',
+          name: 'Android Gradle & ADB Helper',
+          version: '1.0.0',
+          author: 'zynk-team',
+          description: 'Gradle assembleDebug, installDebug, adb devices y logcat.',
+          category: 'commands',
+          permissions: ['workspace:read', 'commands:register', 'tasks:run', 'toast'],
+          main: './index.js',
+        }, null, 2),
+        'index.js': `export function activate(zynk) {
+  const isWin = typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent);
+  const gradlew = isWin ? '.\\\\gradlew.bat' : './gradlew';
+  zynk.commands.register({
+    id: 'assemble-debug',
+    title: 'Android: Compilar APK Debug (assembleDebug)',
+    run: () => zynk.tasks.run(gradlew + ' assembleDebug')
+  });
+  zynk.commands.register({
+    id: 'install-debug',
+    title: 'Android: Instalar APK en móvil/emulador (installDebug)',
+    run: () => zynk.tasks.run(gradlew + ' installDebug')
+  });
+  zynk.commands.register({
+    id: 'adb-devices',
+    title: 'Android ADB: Dispositivos conectados',
+    run: () => zynk.tasks.run('adb devices')
+  });
+  zynk.commands.register({
+    id: 'adb-logcat',
+    title: 'Android ADB: Logcat warnings/errors',
+    run: () => zynk.tasks.run('adb logcat -d -t 80 *:W')
+  });
+  zynk.statusBar.setBadge({ label: 'Android/ADB', commandId: 'assemble-debug', tooltip: 'Compilar APK Debug' });
+}`,
+      },
+    },
   ];
 
   for (const item of official) {

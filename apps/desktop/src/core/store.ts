@@ -31,6 +31,7 @@ import type {
   SharedSnippetDetail,
   SharedSnippetSummary,
   SshProfile,
+  ToolchainProbe,
   WorkspaceExtensionsScan,
   WorkspaceProblemItem,
   WorkspaceSearchMatch,
@@ -58,6 +59,7 @@ import {
   replaceActiveMonacoSelection,
 } from '../components/ZynkMonacoEditor';
 import { sanitizeAiConfig, type AiChatMessage } from './aiEngine';
+import { computeRemainingTabs, type BulkTabCloseMode } from './tabHelpers';
 import { activateZynkExtensions, type ExtensionRegisteredCommand } from './extensionHost';
 import { VIRTUAL_DEMO_ROOT } from './virtualWorkspace';
 import { importVsixPackage } from './vsixImporter';
@@ -76,6 +78,7 @@ import {
   dbSaveSetting,
   dbSaveSshProfile,
   deleteWorkspaceEntry,
+  detectToolchains,
   extCreateScaffold,
   extInstallPackage,
   extListInstalled,
@@ -215,6 +218,58 @@ export const DEFAULT_IDE_SETTINGS: IdeSettings = {
   confirmDelete: true,
 };
 
+export interface WorkspaceScriptEntry {
+  name: string;
+  command: string;
+  source: 'npm' | 'cargo' | 'cmake' | 'gradle';
+}
+
+function collectWorkspaceScripts(
+  tree: WorkspaceTreeEntry[],
+  pkgContent?: string | null
+): WorkspaceScriptEntry[] {
+  const scripts: WorkspaceScriptEntry[] = [];
+  if (pkgContent) {
+    try {
+      const pkg = JSON.parse(pkgContent) as { scripts?: Record<string, string> };
+      for (const key of Object.keys(pkg.scripts ?? {})) {
+        scripts.push({ name: key, command: `npm run ${key}`, source: 'npm' });
+      }
+    } catch {
+      // ignore invalid package.json
+    }
+  }
+  const hasRootFile = (names: string[]) =>
+    tree.some((e) => !e.isDir && names.includes(e.name.toLowerCase()));
+
+  if (hasRootFile(['cargo.toml'])) {
+    scripts.push(
+      { name: 'cargo check', command: 'cargo check', source: 'cargo' },
+      { name: 'cargo run', command: 'cargo run', source: 'cargo' },
+      { name: 'cargo test', command: 'cargo test', source: 'cargo' }
+    );
+  }
+  if (hasRootFile(['cmakelists.txt'])) {
+    scripts.push(
+      { name: 'cmake configure', command: 'cmake -S . -B build', source: 'cmake' },
+      { name: 'cmake build', command: 'cmake --build build', source: 'cmake' },
+      { name: 'ctest', command: 'ctest --test-dir build --output-on-failure', source: 'cmake' }
+    );
+  }
+  if (hasRootFile(['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'])) {
+    const hasBat = hasRootFile(['gradlew.bat']);
+    const hasSh = hasRootFile(['gradlew']);
+    const isWin = typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent);
+    const runner = isWin && hasBat ? '.\\gradlew.bat' : hasSh ? './gradlew' : 'gradle';
+    scripts.push(
+      { name: 'assembleDebug', command: `${runner} assembleDebug`, source: 'gradle' },
+      { name: 'installDebug', command: `${runner} installDebug`, source: 'gradle' },
+      { name: 'adb devices', command: 'adb devices', source: 'gradle' }
+    );
+  }
+  return scripts;
+}
+
 export function makeSshUri(profileId: string, remotePath: string): string {
   return `ssh://${profileId}::${remotePath}`;
 }
@@ -267,6 +322,8 @@ interface ZynkStore {
   terminalHeight: number;
   cursorPosition: { line: number; column: number };
   diagnostics: { errors: number; warnings: number };
+  monacoProblems: WorkspaceProblemItem[];
+  extensionProblems: WorkspaceProblemItem[];
   workspaceProblems: WorkspaceProblemItem[];
 
   // Progress & Academy
@@ -295,7 +352,7 @@ interface ZynkStore {
   focusedEditorGroup: 'left' | 'right';
   workspaceFileContents: Record<string, string>;
   workspaceSavedContents: Record<string, string>;
-  workspaceScripts: { name: string; command: string; source: 'npm' | 'cargo' }[];
+  workspaceScripts: WorkspaceScriptEntry[];
   pendingRevealLocation: { filePath: string; line: number; column: number } | null;
   searchQuery: string;
   searchCaseSensitive: boolean;
@@ -312,8 +369,18 @@ interface ZynkStore {
   githubRepos: GithubRepoSummary[];
   processRunning: boolean;
   editorRightOpen: boolean;
-  lastAiRollback: { filePath: string; previousContent: string } | null;
-  lastAiRollbacks: { filePath: string; previousContent: string }[];
+  lastAiRollback: {
+    kind?: 'write' | 'delete-created' | 'restore-deleted' | 'move-back';
+    filePath: string;
+    fromPath?: string;
+    previousContent: string;
+  } | null;
+  lastAiRollbacks: {
+    kind?: 'write' | 'delete-created' | 'restore-deleted' | 'move-back';
+    filePath: string;
+    fromPath?: string;
+    previousContent: string;
+  }[];
   persistedSettings: Record<string, string>;
   quickOpenOpen: boolean;
   gitCloneOpen: boolean;
@@ -359,6 +426,7 @@ interface ZynkStore {
   marketplaceCategory: string;
   busyExtensionSlugs: string[];
   lspServers: LspServerProbe[];
+  toolchains: ToolchainProbe[];
   mcpServers: McpServerSummary[];
   loadedSnippetsCount: number;
   loadedSnippetsList: ParsedSnippetDef[];
@@ -471,6 +539,7 @@ interface ZynkStore {
   createWorkspaceItem: (name: string, isDir: boolean) => Promise<void>;
   deleteWorkspaceItem: (targetPath: string) => Promise<void>;
   closeWorkspaceTab: (filePath: string) => void;
+  closeTabsBulk: (targetPath: string, mode: BulkTabCloseMode, group?: 'left' | 'right') => void;
   setWorkspaceActiveFile: (filePath: string) => void;
   setWorkspaceSplitFile: (filePath: string | null) => void;
   openInSplit: (filePath: string) => Promise<void>;
@@ -517,7 +586,14 @@ interface ZynkStore {
   commitWorkspaceGit: (message: string) => Promise<void>;
   toggleEditorRightPanel: () => void;
   applyAiPatchToWorkspace: (newCode: string, targetFilePath?: string) => Promise<void>;
-  applyMultiAiPatchesToWorkspace: (patches: { filePath: string; content: string }[]) => Promise<void>;
+  applyMultiAiPatchesToWorkspace: (
+    patches: {
+      action?: 'modify' | 'create' | 'delete' | 'move';
+      filePath: string;
+      moveToPath?: string;
+      content?: string;
+    }[]
+  ) => Promise<void>;
   rollbackLastAiPatch: () => Promise<void>;
   loadProjectAiChat: (workspaceKey: string) => AiChatMessage[];
   saveProjectAiChat: (workspaceKey: string, messages: AiChatMessage[]) => void;
@@ -533,7 +609,7 @@ interface ZynkStore {
     extId: string;
     name: string;
     description: string;
-    templateKind: 'plugin-js' | 'skill-mcp' | 'theme-snippets';
+    templateKind: 'plugin-js' | 'skill-mcp' | 'theme-snippets' | 'cmake-cpp' | 'android-gradle';
   }) => Promise<void>;
   publishInstalledExt: (ext: InstalledZynkExtension) => Promise<void>;
   removeMarketplaceExt: (slug: string) => Promise<void>;
@@ -619,6 +695,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   terminalHeight: 208,
   cursorPosition: { line: 1, column: 1 },
   diagnostics: { errors: 0, warnings: 0 },
+  monacoProblems: [],
+  extensionProblems: [],
   workspaceProblems: [],
 
   xp: 0,
@@ -702,6 +780,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   marketplaceCategory: 'all',
   busyExtensionSlugs: [],
   lspServers: [],
+  toolchains: [],
   mcpServers: [],
   loadedSnippetsCount: 0,
   loadedSnippetsList: [],
@@ -742,12 +821,13 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
   initRuntime: async () => {
     try {
-      const [info, snap, recent, globalSkills, lsp, gitIdentity, sshList] = await Promise.all([
+      const [info, snap, recent, globalSkills, lsp, tc, gitIdentity, sshList] = await Promise.all([
         getAppInfo(),
         dbLoadSnapshot(),
         dbListRecentWorkspaces().catch(() => []),
         extScanGlobalAntigravity().catch(() => []),
         lspDetectServers().catch(() => []),
+        detectToolchains().catch(() => []),
         gitGetIdentity().catch(() => ({ name: '', email: '' })),
         dbListSshProfiles().catch(() => []),
       ]);
@@ -817,6 +897,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           sshProfiles: sshList,
           globalAntigravitySkills: globalSkills,
           lspServers: lsp,
+          toolchains: tc,
           gitIdentity,
           githubPat: ghPat,
           githubUser: ghUser,
@@ -906,6 +987,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           sshProfiles: sshList,
           globalAntigravitySkills: globalSkills,
           lspServers: lsp,
+          toolchains: tc,
           gitIdentity,
           githubPat: webGhPat,
           githubUser: webGhUser,
@@ -1198,12 +1280,16 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   setCursorPosition: (line, column) => set({ cursorPosition: { line, column } }),
   setDiagnostics: (errors, warnings) => set({ diagnostics: { errors, warnings } }),
   setWorkspaceProblems: (items) =>
-    set({
-      workspaceProblems: items,
-      diagnostics: {
-        errors: items.filter((i) => i.severity === 'error').length,
-        warnings: items.filter((i) => i.severity === 'warning').length,
-      },
+    set((s) => {
+      const merged = [...items, ...s.extensionProblems];
+      return {
+        monacoProblems: items,
+        workspaceProblems: merged,
+        diagnostics: {
+          errors: merged.filter((i) => i.severity === 'error').length,
+          warnings: merged.filter((i) => i.severity === 'warning').length,
+        },
+      };
     }),
   jumpToProblem: async (problem) => {
     await get().openWorkspaceFile(problem.filePath);
@@ -1524,15 +1610,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
       // Phase 1: fast tree & instant editor ready
       const tree = await listWorkspaceTree(folder);
-
-      const initialScripts: { name: string; command: string; source: 'npm' | 'cargo' }[] = [];
-      if (tree.some((e) => !e.isDir && e.name === 'Cargo.toml')) {
-        initialScripts.push(
-          { name: 'cargo check', command: 'cargo check', source: 'cargo' },
-          { name: 'cargo run', command: 'cargo run', source: 'cargo' },
-          { name: 'cargo test', command: 'cargo test', source: 'cargo' }
-        );
-      }
+      const initialScripts = collectWorkspaceScripts(tree);
 
       set({
         workspaceRoot: folder,
@@ -1608,18 +1686,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
             syncWorkspaceContextToMonaco(tsContext);
             refreshWorkspaceLiveImports(get().workspaceFileContents);
 
-            const scripts = [...initialScripts];
             const pkgCtx = tsContext.find((f) => f.path === 'package.json');
-            if (pkgCtx) {
-              try {
-                const pkg = JSON.parse(pkgCtx.content) as { scripts?: Record<string, string> };
-                for (const key of Object.keys(pkg.scripts ?? {})) {
-                  scripts.unshift({ name: key, command: `npm run ${key}`, source: 'npm' });
-                }
-              } catch {
-                // ignore
-              }
-            }
+            const scripts = collectWorkspaceScripts(tree, pkgCtx?.content);
 
             set({
               workspaceScripts: scripts,
@@ -1676,25 +1744,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         ]);
       syncWorkspaceContextToMonaco(tsContext);
 
-      const scripts: { name: string; command: string; source: 'npm' | 'cargo' }[] = [];
       const pkgCtx = tsContext.find((f) => f.path === 'package.json');
-      if (pkgCtx) {
-        try {
-          const pkg = JSON.parse(pkgCtx.content) as { scripts?: Record<string, string> };
-          for (const key of Object.keys(pkg.scripts ?? {})) {
-            scripts.push({ name: key, command: `npm run ${key}`, source: 'npm' });
-          }
-        } catch {
-          // ignore
-        }
-      }
-      if (tree.some((e) => !e.isDir && e.name === 'Cargo.toml')) {
-        scripts.push(
-          { name: 'cargo check', command: 'cargo check', source: 'cargo' },
-          { name: 'cargo run', command: 'cargo run', source: 'cargo' },
-          { name: 'cargo test', command: 'cargo test', source: 'cargo' }
-        );
-      }
+      const scripts = collectWorkspaceScripts(tree, pkgCtx?.content);
 
       set({
         workspaceTree: tree,
@@ -1885,10 +1936,51 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
   closeWorkspaceTab: (filePath) =>
     set((s) => {
-      const next = s.workspaceOpenFiles.filter((f) => f !== filePath);
-      const nextActive =
-        s.workspaceActiveFile === filePath ? (next[next.length - 1] ?? null) : s.workspaceActiveFile;
-      return { workspaceOpenFiles: next, workspaceActiveFile: nextActive };
+      const { nextTabs, nextActive } = computeRemainingTabs(
+        s.workspaceOpenFiles,
+        s.workspaceActiveFile,
+        filePath,
+        'single'
+      );
+      return {
+        workspaceOpenFiles: nextTabs,
+        workspaceActiveFile: nextActive,
+        workspacePreviewFile:
+          s.workspacePreviewFile && nextTabs.includes(s.workspacePreviewFile)
+            ? s.workspacePreviewFile
+            : null,
+      };
+    }),
+
+  closeTabsBulk: (targetPath, mode, group = 'left') =>
+    set((s) => {
+      if (group === 'right') {
+        const { nextTabs, nextActive } = computeRemainingTabs(
+          s.workspaceSplitOpenFiles,
+          s.workspaceSplitFile,
+          targetPath,
+          mode
+        );
+        return {
+          workspaceSplitOpenFiles: nextTabs,
+          workspaceSplitFile: nextActive,
+          ...(nextActive === null ? { focusedEditorGroup: 'left' } : {}),
+        };
+      }
+      const { nextTabs, nextActive } = computeRemainingTabs(
+        s.workspaceOpenFiles,
+        s.workspaceActiveFile,
+        targetPath,
+        mode
+      );
+      return {
+        workspaceOpenFiles: nextTabs,
+        workspaceActiveFile: nextActive,
+        workspacePreviewFile:
+          s.workspacePreviewFile && nextTabs.includes(s.workspacePreviewFile)
+            ? s.workspacePreviewFile
+            : null,
+      };
     }),
 
   setWorkspaceActiveFile: (filePath) => set({ workspaceActiveFile: filePath, gitDiffPreview: null }),
@@ -2564,21 +2656,119 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   applyMultiAiPatchesToWorkspace: async (patches) => {
     const s = get();
     if (patches.length === 0) return;
-    const rollbacks: { filePath: string; previousContent: string }[] = [];
+    const toWorkspaceRel = (root: string, target: string): string => {
+      const normRoot = root.replace(/\\/g, '/').replace(/\/+$/, '');
+      const normTarget = target.replace(/\\/g, '/');
+      if (!root.startsWith('virtual://') && normTarget.startsWith(`${normRoot}/`)) {
+        return normTarget.slice(normRoot.length + 1);
+      }
+      return normTarget.replace(/^\/+/, '');
+    };
+    const rollbacks: {
+      kind: 'write' | 'delete-created' | 'restore-deleted' | 'move-back';
+      filePath: string;
+      fromPath?: string;
+      previousContent: string;
+    }[] = [];
+    let treeChanged = false;
     try {
       for (const p of patches) {
+        const action = p.action ?? 'modify';
+
+        if (action === 'delete' && s.workspaceRoot && !p.filePath.startsWith('ssh://')) {
+          let prev = s.workspaceFileContents[p.filePath];
+          if (prev === undefined) {
+            prev = await readWorkspaceFile(s.workspaceRoot, p.filePath).catch(() => '');
+          }
+          await deleteWorkspaceEntry(s.workspaceRoot, p.filePath);
+          get().closeTabsBulk(p.filePath, 'single', 'left');
+          get().closeTabsBulk(p.filePath, 'single', 'right');
+          rollbacks.push({ kind: 'restore-deleted', filePath: p.filePath, previousContent: prev ?? '' });
+          treeChanged = true;
+          continue;
+        }
+
+        if (action === 'move' && p.moveToPath && s.workspaceRoot && !p.filePath.startsWith('ssh://')) {
+          let prev = s.workspaceFileContents[p.filePath];
+          if (prev === undefined) {
+            prev = await readWorkspaceFile(s.workspaceRoot, p.filePath).catch(() => '');
+          }
+          const destRel = toWorkspaceRel(s.workspaceRoot, p.moveToPath);
+          const nextAbs = await renameWorkspaceEntry(s.workspaceRoot, p.filePath, destRel);
+          set((st) => {
+            const remap = (path: string) => (path === p.filePath ? nextAbs : path);
+            const nextContents = { ...st.workspaceFileContents };
+            const nextSaved = { ...st.workspaceSavedContents };
+            if (p.filePath in nextContents) {
+              nextContents[nextAbs] = nextContents[p.filePath];
+              delete nextContents[p.filePath];
+            }
+            if (p.filePath in nextSaved) {
+              nextSaved[nextAbs] = nextSaved[p.filePath];
+              delete nextSaved[p.filePath];
+            }
+            return {
+              workspaceOpenFiles: st.workspaceOpenFiles.map(remap),
+              workspaceSplitOpenFiles: st.workspaceSplitOpenFiles.map(remap),
+              workspaceActiveFile: st.workspaceActiveFile ? remap(st.workspaceActiveFile) : null,
+              workspaceSplitFile: st.workspaceSplitFile ? remap(st.workspaceSplitFile) : null,
+              workspaceFileContents: nextContents,
+              workspaceSavedContents: nextSaved,
+            };
+          });
+          rollbacks.push({
+            kind: 'move-back',
+            filePath: nextAbs,
+            fromPath: p.filePath,
+            previousContent: prev ?? '',
+          });
+          treeChanged = true;
+          continue;
+        }
+
+        let exists = p.filePath in s.workspaceFileContents;
         let prev = s.workspaceFileContents[p.filePath];
         if (prev === undefined && s.workspaceRoot && !p.filePath.startsWith('ssh://')) {
-          prev = await readWorkspaceFile(s.workspaceRoot, p.filePath).catch(() => '');
+          try {
+            prev = await readWorkspaceFile(s.workspaceRoot, p.filePath);
+            exists = true;
+          } catch {
+            exists = false;
+            prev = '';
+          }
         }
         prev = prev ?? '';
-        rollbacks.push({ filePath: p.filePath, previousContent: prev });
-        if (s.workspaceRoot && !p.filePath.startsWith('ssh://')) {
-          await saveAiCheckpoint(s.workspaceRoot, p.filePath, prev);
-          void tmSaveSnapshot(s.workspaceRoot, p.filePath, prev, 'antes de parche multi-archivo IA');
+
+        let writeTarget = p.filePath;
+        if ((!exists || action === 'create') && s.workspaceRoot && !p.filePath.startsWith('ssh://')) {
+          try {
+            writeTarget = await createWorkspaceEntry(
+              s.workspaceRoot,
+              toWorkspaceRel(s.workspaceRoot, p.filePath),
+              false
+            );
+            treeChanged = true;
+          } catch {
+            // File may already exist on disk
+          }
+          rollbacks.push({ kind: 'delete-created', filePath: writeTarget, previousContent: '' });
+        } else {
+          rollbacks.push({ kind: 'write', filePath: writeTarget, previousContent: prev });
+          if (s.workspaceRoot && !writeTarget.startsWith('ssh://')) {
+            await saveAiCheckpoint(s.workspaceRoot, writeTarget, prev);
+            void tmSaveSnapshot(s.workspaceRoot, writeTarget, prev, 'antes de parche multi-archivo IA');
+          }
         }
-        s.updateWorkspaceFileContent(p.content, p.filePath);
-        await s.saveFileByPath(p.filePath, true);
+
+        const nextContent = p.content ?? '';
+        s.updateWorkspaceFileContent(nextContent, writeTarget);
+        await s.saveFileByPath(writeTarget, true);
+        if (!get().workspaceOpenFiles.includes(writeTarget)) {
+          await get().openWorkspaceFile(writeTarget, { pin: true });
+        }
+      }
+      if (treeChanged) {
+        await get().refreshWorkspaceTree();
       }
       set({
         lastAiRollback: rollbacks[0] ?? null,
@@ -2588,7 +2778,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         'success',
         patches.length === 1
           ? 'Cambio aceptado y aplicado'
-          : `${patches.length} archivos modificados aplicados`
+          : `${patches.length} cambios aplicados`
       );
     } catch (err) {
       get().pushToast('error', String(err));
@@ -2604,9 +2794,49 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           ? [s.lastAiRollback]
           : [];
     if (list.length === 0) return;
-    for (const item of list) {
-      s.updateWorkspaceFileContent(item.previousContent, item.filePath);
-      await s.saveFileByPath(item.filePath, true);
+    const toWorkspaceRel = (root: string, target: string): string => {
+      const normRoot = root.replace(/\\/g, '/').replace(/\/+$/, '');
+      const normTarget = target.replace(/\\/g, '/');
+      if (!root.startsWith('virtual://') && normTarget.startsWith(`${normRoot}/`)) {
+        return normTarget.slice(normRoot.length + 1);
+      }
+      return normTarget.replace(/^\/+/, '');
+    };
+    let treeChanged = false;
+    for (const item of [...list].reverse()) {
+      const kind = item.kind ?? 'write';
+      try {
+        if (kind === 'delete-created' && s.workspaceRoot && !item.filePath.startsWith('ssh://')) {
+          await deleteWorkspaceEntry(s.workspaceRoot, item.filePath);
+          get().closeTabsBulk(item.filePath, 'single', 'left');
+          get().closeTabsBulk(item.filePath, 'single', 'right');
+          treeChanged = true;
+        } else if (kind === 'restore-deleted' && s.workspaceRoot && !item.filePath.startsWith('ssh://')) {
+          const created = await createWorkspaceEntry(
+            s.workspaceRoot,
+            toWorkspaceRel(s.workspaceRoot, item.filePath),
+            false
+          );
+          s.updateWorkspaceFileContent(item.previousContent, created);
+          await s.saveFileByPath(created, true);
+          treeChanged = true;
+        } else if (kind === 'move-back' && item.fromPath && s.workspaceRoot && !item.filePath.startsWith('ssh://')) {
+          await renameWorkspaceEntry(
+            s.workspaceRoot,
+            item.filePath,
+            toWorkspaceRel(s.workspaceRoot, item.fromPath)
+          );
+          treeChanged = true;
+        } else {
+          s.updateWorkspaceFileContent(item.previousContent, item.filePath);
+          await s.saveFileByPath(item.filePath, true);
+        }
+      } catch {
+        // best-effort per item
+      }
+    }
+    if (treeChanged) {
+      await get().refreshWorkspaceTree();
     }
     set({ lastAiRollback: null, lastAiRollbacks: [] });
     get().pushToast(
@@ -2679,9 +2909,36 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           },
           setActiveContent: (content) => get().updateWorkspaceFileContent(content),
           listFiles: () => Object.keys(get().workspaceFileContents),
+          readFile: async (relOrAbsPath) => {
+            const st = get();
+            if (st.workspaceFileContents[relOrAbsPath] !== undefined) {
+              return st.workspaceFileContents[relOrAbsPath];
+            }
+            if (!st.workspaceRoot || relOrAbsPath.startsWith('ssh://')) return null;
+            return readWorkspaceFile(st.workspaceRoot, relOrAbsPath).catch(() => null);
+          },
+          writeFile: async (relOrAbsPath, content) => {
+            const st = get();
+            if (!st.workspaceRoot || relOrAbsPath.startsWith('ssh://')) return;
+            st.updateWorkspaceFileContent(content, relOrAbsPath);
+            await st.saveFileByPath(relOrAbsPath, true);
+          },
+          getToolchains: () => get().toolchains,
           showToast: (tone, msg) => get().pushToast(tone, msg),
           showOutput: (title, content) => set({ extensionOutputModal: { title, content } }),
           runTask: (cmd) => void get().execTerminalCommand(cmd),
+          onDiagnosticsChange: (extProblems) =>
+            set((st) => {
+              const merged = [...st.monacoProblems, ...extProblems];
+              return {
+                extensionProblems: extProblems,
+                workspaceProblems: merged,
+                diagnostics: {
+                  errors: merged.filter((i) => i.severity === 'error').length,
+                  warnings: merged.filter((i) => i.severity === 'warning').length,
+                },
+              };
+            }),
         });
 
         const wsSnippets =
@@ -2694,6 +2951,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           ...hostResult.contributedThemes,
           ...s.themes.filter((t) => t.id.startsWith('custom-')),
         ];
+        const mergedProblems = [...s.monacoProblems, ...hostResult.diagnostics];
 
         set({
           installedExtensions: installed,
@@ -2702,6 +2960,12 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           extensionStatusBadges: hostResult.statusBadges,
           extensionEditorActions: hostResult.editorActions,
           extensionLogs: hostResult.logs,
+          extensionProblems: hostResult.diagnostics,
+          workspaceProblems: mergedProblems,
+          diagnostics: {
+            errors: mergedProblems.filter((i) => i.severity === 'error').length,
+            warnings: mergedProblems.filter((i) => i.severity === 'warning').length,
+          },
           loadedSnippetsCount: snippetReg.count,
           loadedSnippetsList: snippetReg.snippets,
           themes: mergedThemes,
@@ -2967,6 +3231,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
   createAndOpenExtension: async (params) => {
     const user = get().currentUser;
+    const hadWorkspace = Boolean(get().workspaceRoot);
     const dir = await extCreateScaffold({
       extId: params.extId,
       name: params.name,
@@ -2975,10 +3240,10 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       templateKind: params.templateKind,
     });
     await get().reloadExtensions();
-    if (!dir.startsWith('web://')) {
+    if (!hadWorkspace && !dir.startsWith('web://')) {
       await get().openLocalFolder(dir);
     }
-    get().pushToast('success', `Extensión creada: ${params.name}`);
+    get().pushToast('success', `Extensión instalada y activa: ${params.name}`);
   },
 
   publishInstalledExt: async (ext) => {
@@ -3017,8 +3282,11 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   },
 
   probeLspServers: async () => {
-    const probes = await lspDetectServers().catch(() => []);
-    set({ lspServers: probes });
+    const [probes, tc] = await Promise.all([
+      lspDetectServers().catch(() => []),
+      detectToolchains().catch(() => []),
+    ]);
+    set({ lspServers: probes, toolchains: tc });
   },
 
   // ============== SOCIAL & CLOUD ==============

@@ -292,6 +292,50 @@ pub fn start_long_process(
     Ok(runtime)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolchainProbe {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub available: bool,
+}
+
+#[tauri::command]
+pub fn detect_toolchains() -> Vec<ToolchainProbe> {
+    let probes: [(&str, &str, &str, &str); 11] = [
+        ("node", "Node.js", "node", "--version"),
+        ("bun", "Bun", "bun", "--version"),
+        ("cargo", "Rust / Cargo", "cargo", "--version"),
+        ("python", "Python", "python", "--version"),
+        ("cmake", "CMake", "cmake", "--version"),
+        ("ninja", "Ninja Build", "ninja", "--version"),
+        ("gpp", "G++ / MinGW", "g++", "--version"),
+        ("clangpp", "Clang++", "clang++", "--version"),
+        ("java", "Java JDK", "java", "-version"),
+        ("gradle", "Gradle", "gradle", "--version"),
+        ("adb", "Android ADB", "adb", "version"),
+    ];
+    probes
+        .iter()
+        .map(|(id, name, cmd, arg)| {
+            let available = silent_command(cmd)
+                .arg(arg)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            ToolchainProbe {
+                id: id.to_string(),
+                name: name.to_string(),
+                command: cmd.to_string(),
+                available,
+            }
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub fn stop_long_process(proc_state: tauri::State<ProcessState>) -> Result<(), String> {
     let mut guard = proc_state.0.lock().map_err(|_| "Lock proceso corrupto".to_string())?;

@@ -19,6 +19,7 @@ import type {
   RecentWorkspaceEntry,
   SshProfile,
   TimeMachineEntry,
+  ToolchainProbe,
   WorkspaceContextFile,
   WorkspaceExtensionsScan,
   WorkspaceSearchMatch,
@@ -587,10 +588,14 @@ export async function extCreateScaffold(params: {
   name: string;
   author: string;
   description: string;
-  templateKind: 'plugin-js' | 'skill-mcp' | 'theme-snippets';
+  templateKind: 'plugin-js' | 'skill-mcp' | 'theme-snippets' | 'cmake-cpp' | 'android-gradle';
 }): Promise<string> {
   if (!isTauriEnvironment()) {
     const cleanId = params.extId.trim().toLowerCase();
+    const isCmdPack =
+      params.templateKind === 'plugin-js' ||
+      params.templateKind === 'cmake-cpp' ||
+      params.templateKind === 'android-gradle';
     const manifest = {
       id: cleanId,
       name: params.name,
@@ -603,8 +608,8 @@ export async function extCreateScaffold(params: {
           : params.templateKind === 'theme-snippets'
             ? 'themes'
             : 'commands',
-      permissions: ['editor:read', 'editor:write', 'commands:register', 'toast'],
-      ...(params.templateKind === 'plugin-js' ? { main: './index.js' } : {}),
+      permissions: ['editor:read', 'editor:write', 'workspace:read', 'tasks:run', 'commands:register', 'toast'],
+      ...(isCmdPack ? { main: './index.js' } : {}),
       ...(params.templateKind === 'skill-mcp' ? { contributes: { skills: ['./SKILL.md'] } } : {}),
       ...(params.templateKind === 'theme-snippets'
         ? { contributes: { snippets: ['./snippets.code-snippets'] } }
@@ -613,7 +618,11 @@ export async function extCreateScaffold(params: {
     const files: Record<string, string> = {
       'zynk-extension.json': JSON.stringify(manifest, null, 2),
     };
-    if (params.templateKind === 'plugin-js') {
+    if (params.templateKind === 'cmake-cpp') {
+      files['index.js'] = `export function activate(zynk) {\n  zynk.commands.register({ id: 'configure', title: 'CMake: Configurar', run: () => zynk.tasks.run('cmake -S . -B build') });\n  zynk.commands.register({ id: 'build', title: 'CMake: Compilar', run: () => zynk.tasks.run('cmake --build build') });\n  zynk.statusBar.setBadge({ label: 'CMake', commandId: 'build' });\n}`;
+    } else if (params.templateKind === 'android-gradle') {
+      files['index.js'] = `export function activate(zynk) {\n  zynk.commands.register({ id: 'assemble-debug', title: 'Android: assembleDebug', run: () => zynk.tasks.run('./gradlew assembleDebug') });\n  zynk.commands.register({ id: 'adb-devices', title: 'Android: adb devices', run: () => zynk.tasks.run('adb devices') });\n  zynk.statusBar.setBadge({ label: 'Android/ADB', commandId: 'assemble-debug' });\n}`;
+    } else if (params.templateKind === 'plugin-js') {
       files['index.js'] = `export function activate(zynk) {\n  zynk.commands.register({\n    id: '${cleanId}.run',\n    title: '${params.name}: Ejecutar acción',\n    run: () => {\n      zynk.ui.showToast('success', 'Hola desde ${params.name}');\n    }\n  });\n}`;
     } else if (params.templateKind === 'skill-mcp') {
       files['SKILL.md'] = `---\nname: ${cleanId}\ndescription: ${params.description}\n---\n# ${params.name}\n\n- Aplica buenas prácticas de ingeniería limpia.\n`;
@@ -710,6 +719,11 @@ export async function tmReadSnapshot(
 export async function lspDetectServers(): Promise<LspServerProbe[]> {
   if (!isTauriEnvironment()) return [];
   return tauriInvoke<LspServerProbe[]>('lsp_detect_servers');
+}
+
+export async function detectToolchains(): Promise<ToolchainProbe[]> {
+  if (!isTauriEnvironment()) return [];
+  return tauriInvoke<ToolchainProbe[]>('detect_toolchains');
 }
 
 export async function lspDocumentSymbols(

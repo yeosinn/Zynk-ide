@@ -401,4 +401,11 @@ export interface WorkspaceProblemItem {
   column: number;
 }
 
+export interface ToolchainProbe {
+  id: string;
+  name: string;
+  command: string;
+  available: boolean;
+}
+
 export type LanguageCode = 'es' | 'en' | 'fr' | 'pt' | 'de';

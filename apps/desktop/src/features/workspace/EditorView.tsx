@@ -420,6 +420,7 @@ export function EditorView({
     currentUser,
     appInfo,
     lspServers,
+    toolchains,
     setIdeSidebarTab,
     setSidebarWidth,
     setEditorSplitPercent,
@@ -445,6 +446,7 @@ export function EditorView({
     setWorkspaceActiveFile,
     setWorkspaceSplitFile,
     closeWorkspaceTab,
+    closeTabsBulk,
     closeSplitTab,
     pinWorkspaceTab,
     reorderWorkspaceTab,
@@ -486,6 +488,7 @@ export function EditorView({
   const [symbolsOpen, setSymbolsOpen] = useState(false);
   const [symbols, setSymbols] = useState<LspSymbolInfo[]>([]);
   const [nodeTipDismissed, setNodeTipDismissed] = useState(false);
+  const [toolchainTipDismissed, setToolchainTipDismissed] = useState(false);
   const [replaceQuery, setReplaceQuery] = useState('');
   const [searchUseRegex, setSearchUseRegex] = useState(false);
 
@@ -551,7 +554,8 @@ export function EditorView({
       setSymbolsOpen(false);
       return;
     }
-    const lang = languageFromFilename(workspaceActiveFile);
+    const rawLang = languageFromFilename(workspaceActiveFile);
+    const lang = rawLang === 'c' ? 'cpp' : rawLang;
     const matchedLsp = lspServers.find((s) => s.available && s.id === lang);
     if (!matchedLsp) {
       const regex = /(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const)\s+([A-Za-z0-9_]+)/g;
@@ -757,6 +761,95 @@ export function EditorView({
     workspaceActiveFile && /\.(html|htm|svg|md)$/i.test(workspaceActiveFile)
   );
   const splitCode = workspaceSplitFile ? (workspaceFileContents[workspaceSplitFile] ?? '') : '';
+
+  const buildTabMenu = (
+    filePath: string,
+    group: 'left' | 'right',
+    tabs: string[],
+    idx: number,
+    isPreview: boolean
+  ) => {
+    const rel = workspaceRoot ? relPathFromAbs(workspaceRoot, filePath) : filePath;
+    return [
+      ...(group === 'left'
+        ? [
+            {
+              id: 'tab-split',
+              label: 'Abrir a la derecha (Split)',
+              icon: CONTEXT_ICONS.Columns2,
+              onClick: () => void openInSplit(filePath),
+            },
+            {
+              id: 'tab-move-right',
+              label: 'Mover a panel derecho',
+              icon: CONTEXT_ICONS.Columns2,
+              onClick: () => void moveTabToGroup(filePath, 'right'),
+            },
+          ]
+        : [
+            {
+              id: 'tab-move-left',
+              label: 'Mover a panel izquierdo',
+              icon: CONTEXT_ICONS.Columns2,
+              onClick: () => void moveTabToGroup(filePath, 'left'),
+            },
+          ]),
+      ...(isPreview
+        ? [
+            {
+              id: 'tab-pin',
+              label: 'Fijar pestaña',
+              icon: CONTEXT_ICONS.Copy,
+              onClick: () => pinWorkspaceTab(filePath),
+            },
+          ]
+        : []),
+      {
+        id: 'tab-copy-rel',
+        label: 'Copiar ruta',
+        icon: CONTEXT_ICONS.Copy,
+        onClick: () => {
+          void navigator.clipboard.writeText(rel);
+          pushToast('info', `Copiado: ${rel}`);
+        },
+      },
+      {
+        id: 'tab-close',
+        label: 'Cerrar',
+        dividerBefore: true,
+        icon: CONTEXT_ICONS.X,
+        onClick: () => closeTabsBulk(filePath, 'single', group),
+      },
+      {
+        id: 'tab-close-others',
+        label: 'Cerrar otras',
+        disabled: tabs.length <= 1,
+        icon: CONTEXT_ICONS.X,
+        onClick: () => closeTabsBulk(filePath, 'others', group),
+      },
+      {
+        id: 'tab-close-right',
+        label: 'Cerrar a la derecha',
+        disabled: idx < 0 || idx >= tabs.length - 1,
+        icon: CONTEXT_ICONS.X,
+        onClick: () => closeTabsBulk(filePath, 'right', group),
+      },
+      {
+        id: 'tab-close-left',
+        label: 'Cerrar a la izquierda',
+        disabled: idx <= 0,
+        icon: CONTEXT_ICONS.X,
+        onClick: () => closeTabsBulk(filePath, 'left', group),
+      },
+      {
+        id: 'tab-close-all',
+        label: 'Cerrar todas',
+        danger: true,
+        icon: CONTEXT_ICONS.Trash2,
+        onClick: () => closeTabsBulk(filePath, 'all', group),
+      },
+    ];
+  };
 
   // Keep Diff viewer live-synced with current workspace buffer
   const liveDiffModified = gitDiffPreview
@@ -1277,36 +1370,11 @@ export function EditorView({
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      onOpenContextMenu?.(e.clientX, e.clientY, [
-                        {
-                          id: 'tab-split',
-                          label: 'Abrir a la derecha (Split)',
-                          icon: CONTEXT_ICONS.Columns2,
-                          onClick: () => void openInSplit(filePath),
-                        },
-                        {
-                          id: 'tab-move-right',
-                          label: 'Mover a panel derecho',
-                          icon: CONTEXT_ICONS.Columns2,
-                          onClick: () => void moveTabToGroup(filePath, 'right'),
-                        },
-                        ...(isPreview
-                          ? [
-                              {
-                                id: 'tab-pin',
-                                label: 'Fijar pestaña',
-                                icon: CONTEXT_ICONS.Copy,
-                                onClick: () => pinWorkspaceTab(filePath),
-                              },
-                            ]
-                          : []),
-                        {
-                          id: 'tab-close',
-                          label: 'Cerrar pestaña',
-                          icon: CONTEXT_ICONS.Trash2,
-                          onClick: () => closeWorkspaceTab(filePath),
-                        },
-                      ]);
+                      onOpenContextMenu?.(
+                        e.clientX,
+                        e.clientY,
+                        buildTabMenu(filePath, 'left', workspaceOpenFiles, idx, isPreview)
+                      );
                     }}
                     className={`group flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 font-mono text-[11.5px] transition ${
                       active
@@ -1640,6 +1708,65 @@ export function EditorView({
               </div>
             )}
 
+          {!toolchainTipDismissed &&
+            isTauriEnvironment() &&
+            toolchains.length > 0 && (() => {
+              const hasCmake = workspaceScripts.some((s) => s.source === 'cmake');
+              const cmakeReady = toolchains.find((t) => t.id === 'cmake')?.available ?? true;
+              const hasGradle = workspaceScripts.some((s) => s.source === 'gradle');
+              const javaReady = toolchains.find((t) => t.id === 'java')?.available ?? true;
+              const adbReady = toolchains.find((t) => t.id === 'adb')?.available ?? true;
+
+              const missing = hasCmake && !cmakeReady
+                ? {
+                    msg: 'Proyecto CMake detectado pero falta CMake en tu PATH para configurar o compilar.',
+                    url: 'https://cmake.org/download/',
+                    btn: 'Instalar CMake',
+                  }
+                : hasGradle && (!javaReady || !adbReady)
+                  ? {
+                      msg: `Proyecto Android/Gradle detectado (${!javaReady ? 'falta Java JDK' : 'falta Android ADB en PATH'}).`,
+                      url: 'https://developer.android.com/tools/releases/platform-tools',
+                      btn: 'Descargar Platform Tools',
+                    }
+                  : null;
+              if (!missing) return null;
+              return (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]"
+                  style={{
+                    backgroundColor: 'rgba(245, 158, 11, 0.08)',
+                    borderColor: 'rgba(245, 158, 11, 0.28)',
+                  }}
+                >
+                  <div className="flex items-center gap-2 text-amber-200">
+                    <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span>
+                      <strong>Tip:</strong> {missing.msg}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={missing.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 rounded bg-amber-600/90 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-amber-500"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      {missing.btn}
+                    </a>
+                    <button
+                      onClick={() => setToolchainTipDismissed(true)}
+                      className="rounded p-0.5 text-amber-200/70 hover:text-amber-100"
+                      title="Ocultar tip"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
           <div
             ref={splitContainerRef}
             onDragOver={(e) => {
@@ -1777,7 +1904,7 @@ export function EditorView({
                       {(workspaceSplitOpenFiles.length > 0
                         ? workspaceSplitOpenFiles
                         : [workspaceSplitFile]
-                      ).map((sp) => {
+                      ).map((sp, spIdx, spArr) => {
                         const sName = sp.split(/[/\\]/).pop() ?? sp;
                         const sActive = sp === workspaceSplitFile;
                         const sDirty = workspaceFileContents[sp] !== workspaceSavedContents[sp];
@@ -1787,6 +1914,15 @@ export function EditorView({
                             onClick={() => {
                               setWorkspaceSplitFile(sp);
                               setFocusedEditorGroup('right');
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onOpenContextMenu?.(
+                                e.clientX,
+                                e.clientY,
+                                buildTabMenu(sp, 'right', spArr, spIdx, false)
+                              );
                             }}
                             className={`group flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 transition ${
                               sActive

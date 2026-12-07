@@ -232,6 +232,46 @@ pub fn ext_create_scaffold(
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
     let (manifest_json, extra_files): (String, Vec<(&str, String)>) = match template_kind.as_str() {
+        "cmake-cpp" => (
+            serde_json::to_string_pretty(&serde_json::json!({
+                "id": safe_id,
+                "name": name,
+                "version": "1.0.0",
+                "author": author,
+                "description": description,
+                "category": "commands",
+                "permissions": ["workspace:read", "editor:write", "commands:register", "tasks:run", "toast"],
+                "main": "./index.js"
+            }))
+            .unwrap(),
+            vec![(
+                "index.js",
+                format!(
+                    "// Pack CMake & C/C++: {}\nexport function activate(zynk) {{\n  zynk.commands.register({{\n    id: 'configure',\n    title: 'CMake: Configurar (cmake -S . -B build)',\n    run: () => zynk.tasks.run('cmake -S . -B build')\n  }});\n  zynk.commands.register({{\n    id: 'build',\n    title: 'CMake: Compilar (cmake --build build)',\n    run: () => zynk.tasks.run('cmake --build build')\n  }});\n  zynk.commands.register({{\n    id: 'test',\n    title: 'CMake: Ejecutar CTest',\n    run: () => zynk.tasks.run('ctest --test-dir build --output-on-failure')\n  }});\n  zynk.commands.register({{\n    id: 'insert-cmake',\n    title: 'CMake: Insertar CMakeLists.txt base',\n    run: () => {{\n      zynk.editor.insertAtCursor('cmake_minimum_required(VERSION 3.20)\\nproject(App LANGUAGES CXX)\\nset(CMAKE_CXX_STANDARD 20)\\nadd_executable(app src/main.cpp)\\n');\n      zynk.ui.showToast('success', 'CMakeLists.txt insertado');\n    }}\n  }});\n  zynk.statusBar.setBadge({{ label: 'CMake', commandId: 'build', tooltip: 'Compilar proyecto CMake' }});\n}}\n",
+                    name
+                ),
+            )],
+        ),
+        "android-gradle" => (
+            serde_json::to_string_pretty(&serde_json::json!({
+                "id": safe_id,
+                "name": name,
+                "version": "1.0.0",
+                "author": author,
+                "description": description,
+                "category": "commands",
+                "permissions": ["workspace:read", "commands:register", "tasks:run", "toast"],
+                "main": "./index.js"
+            }))
+            .unwrap(),
+            vec![(
+                "index.js",
+                format!(
+                    "// Pack Android Gradle & ADB: {}\nexport function activate(zynk) {{\n  const isWin = typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent);\n  const gradlew = isWin ? '.\\\\gradlew.bat' : './gradlew';\n  zynk.commands.register({{\n    id: 'assemble-debug',\n    title: 'Android: Compilar APK Debug (gradlew)',\n    run: () => zynk.tasks.run(gradlew + ' assembleDebug')\n  }});\n  zynk.commands.register({{\n    id: 'install-debug',\n    title: 'Android: Instalar APK en dispositivo (installDebug)',\n    run: () => zynk.tasks.run(gradlew + ' installDebug')\n  }});\n  zynk.commands.register({{\n    id: 'adb-devices',\n    title: 'Android ADB: Listar dispositivos conectados',\n    run: () => zynk.tasks.run('adb devices')\n  }});\n  zynk.commands.register({{\n    id: 'adb-logcat',\n    title: 'Android ADB: Últimos errores Logcat',\n    run: () => zynk.tasks.run('adb logcat -d -t 80 *:W')\n  }});\n  zynk.statusBar.setBadge({{ label: 'Android/ADB', commandId: 'assemble-debug', tooltip: 'Compilar APK Debug' }});\n}}\n",
+                    name
+                ),
+            )],
+        ),
         "skill-mcp" => (
             serde_json::to_string_pretty(&serde_json::json!({
                 "id": safe_id,
