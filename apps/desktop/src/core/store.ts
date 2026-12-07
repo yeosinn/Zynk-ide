@@ -237,6 +237,7 @@ interface ZynkStore {
   themes: ZynkThemeDefinition[];
   appInfo: AppInfo | null;
   settingsOpen: boolean;
+  settingsSection: 'files' | 'editor' | 'terminal' | 'github' | 'ai' | 'appearance';
 
   // Editor & IDE customization telemetry
   iconStyle: 'colored' | 'mono';
@@ -401,7 +402,10 @@ interface ZynkStore {
   getActiveTheme: () => ZynkThemeDefinition;
   setCursorPosition: (line: number, column: number) => void;
   setDiagnostics: (errors: number, warnings: number) => void;
-  setSettingsOpen: (open: boolean) => void;
+  setSettingsOpen: (
+    open: boolean,
+    section?: 'files' | 'editor' | 'terminal' | 'github' | 'ai' | 'appearance'
+  ) => void;
   setQuickOpenOpen: (open: boolean) => void;
   setGitCloneOpen: (open: boolean) => void;
   setTimeMachineOpen: (open: boolean) => void;
@@ -563,6 +567,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   themes: BUILTIN_THEMES,
   appInfo: null,
   settingsOpen: false,
+  settingsSection: 'files',
 
   iconStyle: 'colored',
   pureCodeMode: false,
@@ -1144,7 +1149,11 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
   setCursorPosition: (line, column) => set({ cursorPosition: { line, column } }),
   setDiagnostics: (errors, warnings) => set({ diagnostics: { errors, warnings } }),
-  setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setSettingsOpen: (open, section) =>
+    set((s) => ({
+      settingsOpen: open,
+      settingsSection: section ?? (open ? s.settingsSection : s.settingsSection),
+    })),
   setQuickOpenOpen: (open) => set({ quickOpenOpen: open }),
   setGitCloneOpen: (open) => set({ gitCloneOpen: open }),
   setTimeMachineOpen: (open) => set({ timeMachineOpen: open }),

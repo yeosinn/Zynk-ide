@@ -1,8 +1,44 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { Component, useEffect, useState, type ErrorInfo, type MouseEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { isTauriEnvironment } from './core/bridge';
 import { useT } from './core/i18n';
 import { useZynkStore } from './core/store';
+
+class SafeBoundary extends Component<
+  { children: ReactNode; label?: string },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: ReactNode; label?: string }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error.message || String(error) };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error(`[SafeBoundary:${this.props.label ?? 'ui'}]`, error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-red-300">
+          <div className="font-semibold">Error en {this.props.label ?? 'interfaz'}</div>
+          <div className="max-w-md font-mono text-[11px] opacity-80">{this.state.message}</div>
+          <button
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            className="rounded border border-white/15 bg-white/5 px-3 py-1 text-[11px] text-white hover:bg-white/10"
+          >
+            Reintentar
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 import { TitleBar } from './components/TitleBar';
 import { ActivityRail } from './components/ActivityRail';
 import { StatusBar } from './components/StatusBar';
@@ -295,7 +331,9 @@ export function App() {
       <CommandPalette />
       <QuickFileOpenModal />
       <GitCloneModal />
-      <SettingsModal />
+      <SafeBoundary label="Ajustes">
+        <SettingsModal />
+      </SafeBoundary>
 
       {/* Extension Output Viewer Modal */}
       {extensionOutputModal && (

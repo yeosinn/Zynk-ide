@@ -1,6 +1,6 @@
 [package]
 name = "zynkide"
-version = "0.2.0"
+version = "0.2.1"
 description = "Mini-IDE minimalista local-first y social para aprender a programar"
 authors = ["ZynkIDE"]
 edition = "2021"

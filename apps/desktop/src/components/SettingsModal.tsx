@@ -24,6 +24,7 @@ type SettingsSection = 'files' | 'editor' | 'terminal' | 'github' | 'ai' | 'appe
 export function SettingsModal() {
   const {
     settingsOpen,
+    settingsSection,
     language,
     serverUrl,
     aiConfig,
@@ -48,6 +49,7 @@ export function SettingsModal() {
     installAppUpdate,
     pushToast,
   } = useZynkStore();
+  const t = useT();
 
   const [section, setSection] = useState<SettingsSection>('files');
   const [searchQuery, setSearchQuery] = useState('');
@@ -63,8 +65,9 @@ export function SettingsModal() {
       setAiForm(aiConfig);
       setGitName(gitIdentity.name);
       setGitEmail(gitIdentity.email);
+      setSection(settingsSection);
     }
-  }, [settingsOpen, aiConfig, gitIdentity]);
+  }, [settingsOpen, aiConfig, gitIdentity, settingsSection]);
 
   if (!settingsOpen) return null;
 
@@ -149,7 +152,7 @@ export function SettingsModal() {
         >
           <div>
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              {useT().settingsTitle}
+              {t.settingsTitle}
             </h2>
             <p className="text-[11px] text-[var(--text-muted)]">
               AutoSave, Editor, Terminal & Language apply immediately.
@@ -615,7 +618,7 @@ export function SettingsModal() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[var(--text-secondary)]">{useT().languageLabel}</label>
+                  <label className="text-[var(--text-secondary)]">{t.languageLabel}</label>
                   <select
                     value={language}
                     onChange={(e) => {
@@ -673,7 +676,7 @@ export function SettingsModal() {
                   style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
                 >
                   <span>
-                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.2.0'}
+                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.2.1'}
                   </span>
                   {isTauriEnvironment() &&
                     (updateAvailable ? (

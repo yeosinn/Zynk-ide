@@ -346,7 +346,7 @@ export function StatusBar() {
 
       <div className="flex items-center gap-4">
         <button
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => setSettingsOpen(true, 'files')}
           className="hidden items-center gap-1 transition hover:text-[var(--text-primary)] md:flex"
           title="Modo de Auto-Guardado (clic para configurar)"
         >
