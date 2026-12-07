@@ -6,6 +6,7 @@ export interface AiChatMessage {
   imagePreviews?: string[];
   attachedNames?: string[];
   proposedCode?: string;
+  resolvedModel?: string;
 }
 
 const TUTOR_SYSTEM = `Eres el Tutor Socrático de ZynkIDE.
@@ -61,7 +62,7 @@ export const AI_PROVIDER_DEFAULTS: Record<
 > = {
   none: { baseUrl: '', model: '' },
   ollama: { baseUrl: 'http://localhost:11434', model: 'qwen2.5-coder:7b' },
-  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b' },
   gemini: { baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.5-flash' },
   github_models: { baseUrl: 'https://models.inference.ai.azure.com', model: 'gpt-4o-mini' },
   claude: { baseUrl: 'https://api.anthropic.com', model: 'claude-3-5-sonnet-latest' },
@@ -69,11 +70,18 @@ export const AI_PROVIDER_DEFAULTS: Record<
 };
 
 export const GROQ_RECOMMENDED_MODELS = [
-  'llama-3.3-70b-versatile',
-  'llama-3.1-8b-instant',
-  'meta-llama/llama-4-scout-17b-16e-instruct',
-  'qwen/qwen3-32b',
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
 ];
+
+const DEPRECATED_GROQ_MODEL_MAP: Record<string, string> = {
+  'llama-3.3-70b-versatile': 'openai/gpt-oss-120b',
+  'llama3-70b-8192': 'openai/gpt-oss-120b',
+  'qwen/qwen3-32b': 'openai/gpt-oss-120b',
+  'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
+  'llama3-8b-8192': 'openai/gpt-oss-20b',
+};
 
 export function normalizeProviderBaseUrl(
   provider: AiTutorConfig['provider'],
@@ -119,12 +127,53 @@ export function normalizeProviderBaseUrl(
 
 export function sanitizeAiConfig(cfg: AiTutorConfig): AiTutorConfig {
   const def = AI_PROVIDER_DEFAULTS[cfg.provider] ?? AI_PROVIDER_DEFAULTS.none;
+  let model = (cfg.model ?? '').trim() || def.model;
+  if (cfg.provider === 'groq' && DEPRECATED_GROQ_MODEL_MAP[model]) {
+    model = DEPRECATED_GROQ_MODEL_MAP[model];
+  }
   return {
     provider: cfg.provider,
     baseUrl: normalizeProviderBaseUrl(cfg.provider, cfg.baseUrl),
-    model: (cfg.model ?? '').trim() || def.model,
+    model,
     apiKey: (cfg.apiKey ?? '').trim(),
   };
+}
+
+export async function detectProviderModels(
+  rawConfig: AiTutorConfig,
+  githubPatFallback?: string | null
+): Promise<string[]> {
+  const config = sanitizeAiConfig(rawConfig);
+  if (config.provider === 'ollama') {
+    return detectOllamaModels(config.baseUrl);
+  }
+  const key =
+    config.apiKey || (config.provider === 'github_models' ? githubPatFallback?.trim() || '' : '');
+  if (!key || !['groq', 'github_models', 'openai_compatible'].includes(config.provider)) {
+    return [];
+  }
+  try {
+    const base = normalizeProviderBaseUrl(config.provider, config.baseUrl);
+    const res = await fetch(`${base}/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { data?: { id: string; active?: boolean }[] };
+    const chatIds = (data.data ?? [])
+      .filter((m) => m.active !== false && m.id && !/whisper|tts|orpheus|guard|safeguard|embed/i.test(m.id))
+      .map((m) => m.id);
+    const priority = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+    return chatIds.sort((a, b) => {
+      const ia = priority.indexOf(a);
+      const ib = priority.indexOf(b);
+      if (ia !== -1 || ib !== -1) {
+        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      }
+      return a.localeCompare(b);
+    });
+  } catch {
+    return [];
+  }
 }
 
 async function readHttpErrorDetail(res: Response): Promise<string> {
@@ -230,6 +279,7 @@ ${code.slice(0, 8000)}
 ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petición: ${question}`;
 
   let rawReply = '';
+  let usedModel = config.model;
 
   if (config.provider === 'ollama') {
     const base = normalizeProviderBaseUrl('ollama', config.baseUrl);
@@ -345,7 +395,7 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
     }
     const base = normalizeProviderBaseUrl(config.provider, config.baseUrl);
     const endpoint = `${base}/chat/completions`;
-    const activeModel = config.model || preset.model;
+    let activeModel = config.model || preset.model;
     const userContent: unknown =
       images.length > 0 && config.provider !== 'groq'
         ? [
@@ -357,31 +407,43 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
           ]
         : userPrompt;
 
-    const res = await fetchWithRetry(
-      endpoint,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${effectiveKey}`,
+    const sendChat = (modelName: string) =>
+      fetchWithRetry(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${effectiveKey}`,
+          },
+          body: JSON.stringify({
+            model: modelName,
+            temperature: 0.25,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userContent },
+            ],
+          }),
         },
-        body: JSON.stringify({
-          model: activeModel,
-          temperature: 0.25,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userContent },
-          ],
-        }),
-      },
-      signal
-    );
+        signal
+      );
+
+    let res = await sendChat(activeModel);
+    if (res.status === 404) {
+      const available = await detectProviderModels(config, githubPatFallback);
+      const fallbackModel = available.find((m) => m !== activeModel);
+      if (fallbackModel) {
+        activeModel = fallbackModel;
+        res = await sendChat(activeModel);
+      }
+    }
     if (!res.ok) {
       const detail = await readHttpErrorDetail(res);
       throw new Error(
         `Proveedor IA (${config.provider}) respondió HTTP ${res.status} en ${endpoint} con modelo "${activeModel}"${detail ? `: ${detail}` : ''}`
       );
     }
+    usedModel = activeModel;
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     rawReply = data.choices?.[0]?.message?.content?.trim() || 'Sin respuesta';
   }
@@ -395,6 +457,7 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
     role: 'assistant',
     content: cleanText || (proposedCode ? 'He preparado una propuesta de cambios. Revísala en el Diff.' : rawReply),
     proposedCode,
+    resolvedModel: usedModel || undefined,
   };
 }
 
@@ -416,7 +479,7 @@ export async function testAiConnection(
   });
   return {
     endpoint: clean.baseUrl || AI_PROVIDER_DEFAULTS[clean.provider].baseUrl,
-    model: clean.model || AI_PROVIDER_DEFAULTS[clean.provider].model,
+    model: msg.resolvedModel || clean.model || AI_PROVIDER_DEFAULTS[clean.provider].model,
     reply: msg.content,
   };
 }

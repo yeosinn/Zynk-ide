@@ -17,6 +17,7 @@ import { checkServerHealth } from '../core/apiClient';
 import {
   AI_PROVIDER_DEFAULTS,
   detectOllamaModels,
+  detectProviderModels,
   GROQ_RECOMMENDED_MODELS,
   sanitizeAiConfig,
   testAiConnection,
@@ -69,12 +70,15 @@ export function SettingsModal() {
   const [healthText, setHealthText] = useState<string | null>(null);
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [checkingOllama, setCheckingOllama] = useState(false);
+  const [providerModels, setProviderModels] = useState<string[]>([]);
+  const [checkingModels, setCheckingModels] = useState(false);
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestStatus, setAiTestStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     if (settingsOpen) {
       setAiForm(sanitizeAiConfig(aiConfig));
+      setProviderModels([]);
       setAiTestStatus(null);
       setGitName(gitIdentity.name);
       setGitEmail(gitIdentity.email);
@@ -102,6 +106,7 @@ export function SettingsModal() {
   const handleProviderChange = (provider: AiTutorConfig['provider']) => {
     const preset = AI_PROVIDER_DEFAULTS[provider] ?? AI_PROVIDER_DEFAULTS.none;
     setAiTestStatus(null);
+    setProviderModels([]);
     setAiForm((prev) => ({
       ...prev,
       provider,
@@ -113,6 +118,26 @@ export function SettingsModal() {
     }
   };
 
+  const handleScanProviderModels = async () => {
+    setCheckingModels(true);
+    try {
+      const cleaned = sanitizeAiConfig(aiForm);
+      const list = await detectProviderModels(cleaned, githubPat);
+      setProviderModels(list);
+      if (list.length > 0 && !list.includes(cleaned.model)) {
+        setAiForm((prev) => ({ ...prev, model: list[0] }));
+      }
+      pushToast(
+        list.length > 0 ? 'success' : 'info',
+        list.length > 0
+          ? `${list.length} modelo(s) activos detectados en ${cleaned.provider}`
+          : 'Pega tu API Key primero o comprueba que tenga permisos de modelos'
+      );
+    } finally {
+      setCheckingModels(false);
+    }
+  };
+
   const handleTestAi = async () => {
     const cleaned = sanitizeAiConfig(aiForm);
     setAiForm(cleaned);
@@ -121,12 +146,19 @@ export function SettingsModal() {
     try {
       await saveAiConfig(cleaned);
       const res = await testAiConnection(cleaned, githubPat);
+      if (res.model && res.model !== cleaned.model) {
+        const updated = { ...cleaned, model: res.model };
+        setAiForm(updated);
+        await saveAiConfig(updated);
+      }
       setAiTestStatus({
         ok: true,
         text: `Conectado (${res.model}) · Respuesta: ${res.reply.slice(0, 60)}`,
       });
-      pushToast('success', `IA conectada correctamente (${cleaned.provider})`);
+      pushToast('success', `IA conectada (${res.model})`);
     } catch (err) {
+      const list = await detectProviderModels(cleaned, githubPat);
+      if (list.length > 0) setProviderModels(list);
       const msg = err instanceof Error ? err.message : String(err);
       setAiTestStatus({ ok: false, text: msg });
       pushToast('error', msg);
@@ -631,7 +663,7 @@ export function SettingsModal() {
                   <div className="font-semibold text-indigo-300">{t.aiFreeTitle}</div>
                   <div className="flex flex-wrap gap-1.5">
                     {[
-                      { id: 'groq', label: 'Groq Free (Llama 3.3 70B)', url: 'https://console.groq.com/keys' },
+                      { id: 'groq', label: 'Groq Free (GPT-OSS 120B)', url: 'https://console.groq.com/keys' },
                       { id: 'gemini', label: 'Gemini Free (Flash + Imágenes)', url: 'https://aistudio.google.com/apikey' },
                       { id: 'github_models', label: 'GitHub Models (con GitHub PAT)' },
                       { id: 'ollama', label: 'Ollama Local (100% gratis)' },
@@ -674,7 +706,7 @@ export function SettingsModal() {
                   style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                 >
                   <option value="none">Desactivado</option>
-                  <option value="groq">Groq Free API (Llama 3.3 70B · gratis)</option>
+                  <option value="groq">Groq Free API (GPT-OSS 120B · gratis)</option>
                   <option value="gemini">Google Gemini (capa gratuita + capturas)</option>
                   <option value="github_models">GitHub Models (gratis con GitHub PAT)</option>
                   <option value="ollama">Ollama Local (100% gratis sin API key)</option>
@@ -695,11 +727,11 @@ export function SettingsModal() {
                       <input
                         value={aiForm.model}
                         onChange={(e) => setAiForm({ ...aiForm, model: e.target.value })}
-                        placeholder="Modelo (ej. llama-3.3-70b-versatile, gemini-2.5-flash)"
+                        placeholder="Modelo (ej. openai/gpt-oss-120b, gemini-2.5-flash)"
                         className="min-w-0 flex-1 rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none"
                         style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                       />
-                      {aiForm.provider === 'ollama' && (
+                      {aiForm.provider === 'ollama' ? (
                         <button
                           type="button"
                           onClick={() => void handleScanOllama()}
@@ -708,7 +740,16 @@ export function SettingsModal() {
                         >
                           {checkingOllama ? '...' : t.aiDetectOllama}
                         </button>
-                      )}
+                      ) : ['groq', 'github_models', 'openai_compatible'].includes(aiForm.provider) ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleScanProviderModels()}
+                          disabled={checkingModels}
+                          className="shrink-0 rounded-md border border-[var(--border-hairline)] px-2.5 py-1 text-[11px] text-indigo-300 hover:bg-white/[0.04]"
+                        >
+                          {checkingModels ? '...' : 'Detectar modelos'}
+                        </button>
+                      ) : null}
                     </div>
                     {aiForm.provider === 'ollama' && ollamaModels.length > 0 && (
                       <div className="flex flex-wrap gap-1">
@@ -728,24 +769,28 @@ export function SettingsModal() {
                         ))}
                       </div>
                     )}
-                    {aiForm.provider === 'groq' && (
-                      <div className="flex flex-wrap gap-1">
-                        {GROQ_RECOMMENDED_MODELS.map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => setAiForm({ ...aiForm, model: m })}
-                            className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
-                              aiForm.model === m
-                                ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-300'
-                                : 'border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            {m}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {(aiForm.provider === 'groq' || providerModels.length > 0) &&
+                      aiForm.provider !== 'ollama' && (
+                        <div className="flex flex-wrap gap-1">
+                          {(providerModels.length > 0
+                            ? providerModels.slice(0, 8)
+                            : GROQ_RECOMMENDED_MODELS
+                          ).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => setAiForm({ ...aiForm, model: m })}
+                              className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                                aiForm.model === m
+                                  ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-300'
+                                  : 'border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {m}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     {aiForm.provider !== 'ollama' && (
                       <input
                         type="password"
@@ -851,7 +896,7 @@ export function SettingsModal() {
                   style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
                 >
                   <span>
-                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.4.0'}
+                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.4.1'}
                   </span>
                   {isTauriEnvironment() &&
                     (updateAvailable ? (
