@@ -20,7 +20,7 @@ import { LANGUAGE_LABELS, useT } from '../../core/i18n';
 import { useZynkStore } from '../../core/store';
 import { GitHubIcon } from '../../components/GitHubIcon';
 
-const DOWNLOAD_EXE_URL = 'https://ide.zynkapp.es/downloads/ZynkIDE_0.1.0_x64-setup.exe?v=2';
+const DOWNLOAD_EXE_URL = 'https://ide.zynkapp.es/downloads/ZynkIDE_0.2.0_x64-setup.exe';
 const GITHUB_REPO_URL = 'https://github.com/yeosinn/Zynk-ide';
 const GITHUB_RELEASES_URL = 'https://github.com/yeosinn/Zynk-ide/releases';
 

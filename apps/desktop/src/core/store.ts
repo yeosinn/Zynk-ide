@@ -923,9 +923,10 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       }
     } catch (err) {
       if (!silent) {
+        const msg = err instanceof Error ? err.message : String(err);
         get().pushToast(
-          'info',
-          err instanceof Error ? err.message : 'No hay releases firmadas publicadas todavía'
+          'error',
+          `Error buscando actualización: ${msg.slice(0, 140)}`
         );
       }
     }

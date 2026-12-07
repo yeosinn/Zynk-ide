@@ -104,7 +104,7 @@ function toRelPath(rootPath: string, filePath: string): string {
 
 export async function getAppInfo(): Promise<AppInfo> {
   if (isTauriEnvironment()) return tauriInvoke<AppInfo>('get_app_info');
-  return { version: '0.4.0-web', os: 'browser', runtime: 'web-preview' };
+  return { version: '0.2.0-web', os: 'browser', runtime: 'web-preview' };
 }
 
 export async function dbLoadSnapshot(): Promise<LocalDbSnapshot | null> {

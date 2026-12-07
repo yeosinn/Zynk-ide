@@ -673,7 +673,7 @@ export function SettingsModal() {
                   style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
                 >
                   <span>
-                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.1.0'}
+                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.2.0'}
                   </span>
                   {isTauriEnvironment() &&
                     (updateAvailable ? (
