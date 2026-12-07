@@ -1,11 +1,17 @@
 import type { AiImageAttachment, AiTutorConfig, DiscoveredSkill } from '@zynkide/shared';
 
+export interface ProposedAiPatchItem {
+  filePath?: string;
+  code: string;
+}
+
 export interface AiChatMessage {
   role: 'user' | 'assistant';
   content: string;
   imagePreviews?: string[];
   attachedNames?: string[];
   proposedCode?: string;
+  proposedPatches?: ProposedAiPatchItem[];
   resolvedModel?: string;
 }
 
@@ -19,18 +25,33 @@ const AGENT_SYSTEM = `Eres Zynk Agent, un ingeniero asistente integrado en ZynkI
 Reglas:
 1. Responde en español claro, directo y bien estructurado en Markdown.
 2. Analiza el archivo activo, los archivos adjuntos, errores y capturas de pantalla si las hay.
-3. SIEMPRE que el usuario pida modificar, corregir, cambiar, refactorizar, mejorar o proponer un diff/arreglo del archivo activo, explica brevemente los cambios y DEBES devolver el archivo COMPLETO actualizado dentro de estos delimitadores exactos (sin abreviar con "// ..."):
-<<<ZYNK_PATCH>>>
+3. SIEMPRE que el usuario pida modificar, corregir, cambiar, refactorizar, mejorar o proponer un diff/arreglo en un archivo, explica brevemente los cambios y DEBES devolver cada archivo COMPLETO actualizado dentro de estos delimitadores exactos (sin abreviar con "// ..."):
+<<<ZYNK_PATCH file="ruta/relativa/del/archivo.ts">>>
 ...código completo del archivo...
 <<<END_ZYNK_PATCH>>>
-4. No entregues solo un \`\`\`diff parcial cuando te pidan cambios aplicables: entrega el archivo completo en <<<ZYNK_PATCH>>> para que el usuario pueda Aceptar o Rechazar con 1 clic.
+(Si editas varios archivos relacionados a la vez, emite un bloque <<<ZYNK_PATCH file="...">>> ... <<<END_ZYNK_PATCH>>> por cada archivo modificado).
+4. No entregues solo un \`\`\`diff parcial cuando te pidan cambios aplicables: entrega los archivos completos en <<<ZYNK_PATCH>>> para que el usuario pueda Aceptar o Rechazar con 1 clic.
 5. Si el usuario solo hace una pregunta conceptual o de explicación, responde sin emitir ZYNK_PATCH.`;
 
+export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
+  const patches: ProposedAiPatchItem[] = [];
+  const regex =
+    /<<<ZYNK_PATCH(?:\s+file=["']([^"']+)["'])?\s*>>>\s*([\s\S]*?)\s*(?:<<<END_ZYNK_PATCH>>>|$)/g;
+  for (const m of text.matchAll(regex)) {
+    const filePath = m[1]?.trim() || undefined;
+    const rawCode = (m[2] ?? '')
+      .replace(/^```[a-zA-Z0-9_-]*\r?\n/, '')
+      .replace(/\r?\n```$/, '')
+      .trim();
+    if (rawCode) {
+      patches.push({ filePath, code: rawCode });
+    }
+  }
+  return patches;
+}
+
 export function extractProposedPatch(text: string): string | undefined {
-  const closed = text.match(/<<<ZYNK_PATCH>>>\s*([\s\S]*?)\s*<<<END_ZYNK_PATCH>>>/);
-  const raw = closed?.[1] ?? text.match(/<<<ZYNK_PATCH>>>\s*([\s\S]+)$/)?.[1];
-  if (!raw) return undefined;
-  return raw.replace(/^```[a-zA-Z0-9_-]*\n/, '').replace(/\n```$/, '').trim();
+  return extractProposedPatches(text)[0]?.code;
 }
 
 async function fetchWithRetry(
@@ -450,15 +471,21 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
     rawReply = data.choices?.[0]?.message?.content?.trim() || 'Sin respuesta';
   }
 
-  const proposedCode = mode === 'agent' ? extractProposedPatch(rawReply) : undefined;
+  const proposedPatches = mode === 'agent' ? extractProposedPatches(rawReply) : [];
+  const proposedCode = proposedPatches[0]?.code;
   const cleanText = rawReply
-    .replace(/<<<ZYNK_PATCH>>>[\s\S]*?(?:<<<END_ZYNK_PATCH>>>|$)/, '')
+    .replace(/<<<ZYNK_PATCH(?:\s+file=["'][^"']+["'])?\s*>>>[\s\S]*?(?:<<<END_ZYNK_PATCH>>>|$)/g, '')
     .trim();
 
   return {
     role: 'assistant',
-    content: cleanText || (proposedCode ? 'He preparado una propuesta de cambios. Revísala en el Diff.' : rawReply),
+    content:
+      cleanText ||
+      (proposedPatches.length > 0
+        ? `He preparado ${proposedPatches.length === 1 ? 'un cambio aplicable' : `${proposedPatches.length} archivos modificados`}. Revísalos y pulsa Aceptar o Rechazar.`
+        : rawReply),
     proposedCode,
+    proposedPatches: proposedPatches.length > 0 ? proposedPatches : undefined,
     resolvedModel: usedModel || undefined,
   };
 }

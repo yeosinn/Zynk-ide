@@ -32,6 +32,7 @@ import type {
   SharedSnippetSummary,
   SshProfile,
   WorkspaceExtensionsScan,
+  WorkspaceProblemItem,
   WorkspaceSearchMatch,
   WorkspaceTreeEntry,
 } from '@zynkide/shared';
@@ -56,7 +57,7 @@ import {
   insertAtActiveMonacoCursor,
   replaceActiveMonacoSelection,
 } from '../components/ZynkMonacoEditor';
-import { sanitizeAiConfig } from './aiEngine';
+import { sanitizeAiConfig, type AiChatMessage } from './aiEngine';
 import { activateZynkExtensions, type ExtensionRegisteredCommand } from './extensionHost';
 import { VIRTUAL_DEMO_ROOT } from './virtualWorkspace';
 import { importVsixPackage } from './vsixImporter';
@@ -102,6 +103,7 @@ import {
   gitPushRepo,
   gitSetIdentity,
   gitStageFile,
+  gitStashAction,
   gitWorkspaceStatus,
   isTauriEnvironment,
   listWorkspaceTree,
@@ -161,7 +163,15 @@ export type ActiveView = 'editor' | 'extensions' | 'learn' | 'social' | 'landing
 export type IdeSidebarTab = 'explorer' | 'search' | 'git';
 export type LearnSubView = 'overview' | 'studio';
 export type RightPanelTab = 'flow' | 'hints' | 'notes' | 'friends';
-export type ConsoleTab = 'output' | 'tests' | 'terminal';
+export type ConsoleTab = 'output' | 'problems' | 'tests' | 'terminal';
+
+function hashWorkspaceKey(raw: string): string {
+  let h = 5381;
+  for (let i = 0; i < raw.length; i++) {
+    h = ((h << 5) + h) ^ raw.charCodeAt(i);
+  }
+  return `ai_chat_${(h >>> 0).toString(36)}`;
+}
 
 export interface ToastItem {
   id: string;
@@ -257,6 +267,7 @@ interface ZynkStore {
   terminalHeight: number;
   cursorPosition: { line: number; column: number };
   diagnostics: { errors: number; warnings: number };
+  workspaceProblems: WorkspaceProblemItem[];
 
   // Progress & Academy
   xp: number;
@@ -302,11 +313,15 @@ interface ZynkStore {
   processRunning: boolean;
   editorRightOpen: boolean;
   lastAiRollback: { filePath: string; previousContent: string } | null;
+  lastAiRollbacks: { filePath: string; previousContent: string }[];
+  persistedSettings: Record<string, string>;
   quickOpenOpen: boolean;
   gitCloneOpen: boolean;
   timeMachineOpen: boolean;
   livePreviewOpen: boolean;
   livePreviewUrl: string;
+  livePreviewMode: 'auto' | 'url';
+  detectedDevUrl: string | null;
   livePreviewEntryFile: string | null;
   livePreviewServerUrl: string | null;
   workspaceCollabRoomId: string | null;
@@ -411,6 +426,8 @@ interface ZynkStore {
   getActiveTheme: () => ZynkThemeDefinition;
   setCursorPosition: (line: number, column: number) => void;
   setDiagnostics: (errors: number, warnings: number) => void;
+  setWorkspaceProblems: (items: WorkspaceProblemItem[]) => void;
+  jumpToProblem: (problem: WorkspaceProblemItem) => Promise<void>;
   setSettingsOpen: (
     open: boolean,
     section?: 'files' | 'editor' | 'terminal' | 'github' | 'ai' | 'appearance'
@@ -420,6 +437,8 @@ interface ZynkStore {
   setTimeMachineOpen: (open: boolean) => void;
   setLivePreviewOpen: (open: boolean) => void;
   setLivePreviewUrl: (url: string) => void;
+  setLivePreviewMode: (mode: 'auto' | 'url') => void;
+  openDevPreview: () => Promise<void>;
   setWorkspaceCollabRoomId: (roomId: string | null) => void;
   saveAiConfig: (cfg: AiTutorConfig) => Promise<void>;
   saveServerUrl: (url: string) => Promise<void>;
@@ -459,6 +478,13 @@ interface ZynkStore {
   restoreTimeMachineVersion: (snapshotContent: string) => Promise<void>;
   clearPendingRevealLocation: () => void;
   runWorkspaceSearch: (query: string, caseSensitive?: boolean) => Promise<void>;
+  replaceWorkspaceSearch: (params: {
+    query: string;
+    replacement: string;
+    caseSensitive?: boolean;
+    useRegex?: boolean;
+    relPath?: string;
+  }) => Promise<void>;
   openSearchMatch: (match: WorkspaceSearchMatch) => Promise<void>;
   openGitDiff: (relPath: string) => Promise<void>;
   openGitCommitDiff: (hash: string) => Promise<void>;
@@ -471,6 +497,7 @@ interface ZynkStore {
   pushWorkspaceGit: () => Promise<void>;
   fetchWorkspaceGit: () => Promise<void>;
   checkoutGitBranch: (branchName: string, createNew: boolean) => Promise<void>;
+  runGitStash: (action: 'push' | 'pop') => Promise<void>;
   stageWorkspaceFile: (relPath: string, stage: boolean) => Promise<void>;
   discardWorkspaceFile: (relPath: string) => Promise<void>;
   createAndPublishGithubRepo: (name: string, description: string, isPrivate: boolean) => Promise<void>;
@@ -490,7 +517,10 @@ interface ZynkStore {
   commitWorkspaceGit: (message: string) => Promise<void>;
   toggleEditorRightPanel: () => void;
   applyAiPatchToWorkspace: (newCode: string, targetFilePath?: string) => Promise<void>;
+  applyMultiAiPatchesToWorkspace: (patches: { filePath: string; content: string }[]) => Promise<void>;
   rollbackLastAiPatch: () => Promise<void>;
+  loadProjectAiChat: (workspaceKey: string) => AiChatMessage[];
+  saveProjectAiChat: (workspaceKey: string, messages: AiChatMessage[]) => void;
   toggleSkillActive: (skillName: string) => void;
 
   // Extensions Engine & Marketplace
@@ -589,6 +619,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   terminalHeight: 208,
   cursorPosition: { line: 1, column: 1 },
   diagnostics: { errors: 0, warnings: 0 },
+  workspaceProblems: [],
 
   xp: 0,
   currentStreak: 0,
@@ -630,11 +661,15 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   processRunning: false,
   editorRightOpen: true,
   lastAiRollback: null,
+  lastAiRollbacks: [],
+  persistedSettings: {},
   quickOpenOpen: false,
   gitCloneOpen: false,
   timeMachineOpen: false,
   livePreviewOpen: false,
   livePreviewUrl: 'http://localhost:4100',
+  livePreviewMode: 'auto',
+  detectedDevUrl: null,
   livePreviewEntryFile: null,
   livePreviewServerUrl: null,
   workspaceCollabRoomId: null,
@@ -800,6 +835,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           authToken: snap.authToken,
           currentUser: parsedUser,
           aiConfig: aiCfg,
+          persistedSettings: snap.settings,
         });
 
         if (snap.authToken) {
@@ -1161,6 +1197,25 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
   setCursorPosition: (line, column) => set({ cursorPosition: { line, column } }),
   setDiagnostics: (errors, warnings) => set({ diagnostics: { errors, warnings } }),
+  setWorkspaceProblems: (items) =>
+    set({
+      workspaceProblems: items,
+      diagnostics: {
+        errors: items.filter((i) => i.severity === 'error').length,
+        warnings: items.filter((i) => i.severity === 'warning').length,
+      },
+    }),
+  jumpToProblem: async (problem) => {
+    await get().openWorkspaceFile(problem.filePath);
+    set({
+      gitDiffPreview: null,
+      pendingRevealLocation: {
+        filePath: problem.filePath,
+        line: problem.line,
+        column: problem.column,
+      },
+    });
+  },
   setSettingsOpen: (open, section) =>
     set((s) => ({
       settingsOpen: open,
@@ -1171,6 +1226,25 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   setTimeMachineOpen: (open) => set({ timeMachineOpen: open }),
   setLivePreviewOpen: (open) => set({ livePreviewOpen: open }),
   setLivePreviewUrl: (url) => set({ livePreviewUrl: url }),
+  setLivePreviewMode: (mode) => set({ livePreviewMode: mode }),
+  openDevPreview: async () => {
+    const s = get();
+    const devScript =
+      s.workspaceScripts.find((sc) => sc.name === 'dev') ??
+      s.workspaceScripts.find((sc) => sc.name === 'start') ??
+      s.workspaceScripts.find((sc) => sc.name === 'preview');
+    const url = s.detectedDevUrl || 'http://localhost:5173';
+    set({
+      livePreviewMode: 'url',
+      livePreviewUrl: url,
+      livePreviewOpen: true,
+    });
+    if (!s.processRunning && devScript && s.workspaceRoot && !s.workspaceRoot.startsWith('virtual://')) {
+      if (isTauriEnvironment()) {
+        void s.execTerminalCommand(devScript.command);
+      }
+    }
+  },
   setWorkspaceCollabRoomId: (roomId) => set({ workspaceCollabRoomId: roomId }),
 
   saveAiConfig: async (cfg) => {
@@ -1834,6 +1908,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
     set((s) => ({
       livePreviewOpen: true,
+      livePreviewMode: 'auto',
       livePreviewEntryFile: target ?? s.livePreviewEntryFile,
       livePreviewServerUrl: serverUrl,
     }));
@@ -1869,6 +1944,66 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     } catch (err) {
       get().pushToast('error', String(err));
     }
+  },
+
+  replaceWorkspaceSearch: async ({ query, replacement, caseSensitive, useRegex, relPath }) => {
+    const s = get();
+    const root = s.workspaceRoot;
+    if (!root || !query.trim()) return;
+    const cs = caseSensitive ?? s.searchCaseSensitive;
+    const escapeRx = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let rx: RegExp;
+    try {
+      rx = new RegExp(useRegex ? query : escapeRx(query), cs ? 'g' : 'gi');
+    } catch {
+      get().pushToast('error', 'Expresión regular inválida');
+      return;
+    }
+
+    const targets = relPath
+      ? [relPath]
+      : Array.from(new Set(s.searchResults.map((hit) => hit.path)));
+    if (targets.length === 0) return;
+
+    const sep = root.includes('\\') ? '\\' : '/';
+    let totalReplaced = 0;
+    let touchedFiles = 0;
+
+    for (const rel of targets) {
+      const fullPath = root.startsWith('virtual://')
+        ? rel
+        : `${root.replace(/[/\\]+$/, '')}${sep}${rel.replace(/\//g, sep)}`;
+      try {
+        const current = s.workspaceFileContents[fullPath] ?? (await readWorkspaceFile(root, fullPath));
+        let countInFile = 0;
+        const next = current.replace(rx, (...args) => {
+          countInFile++;
+          return useRegex ? args[0].replace(new RegExp(query, cs ? '' : 'i'), replacement) : replacement;
+        });
+        if (countInFile > 0 && next !== current) {
+          totalReplaced += countInFile;
+          touchedFiles++;
+          await writeWorkspaceFile(root, fullPath, next);
+          if (!root.startsWith('virtual://')) {
+            void tmSaveSnapshot(root, fullPath, current, 'antes de reemplazar global');
+          }
+          set((st) => ({
+            workspaceFileContents: { ...st.workspaceFileContents, [fullPath]: next },
+            workspaceSavedContents: { ...st.workspaceSavedContents, [fullPath]: next },
+          }));
+        }
+      } catch {
+        // skip unreadable file
+      }
+    }
+
+    await get().runWorkspaceSearch(query, cs);
+    get().pushToast(
+      touchedFiles > 0 ? 'success' : 'info',
+      touchedFiles > 0
+        ? `Reemplazadas ${totalReplaced} coincidencia(s) en ${touchedFiles} archivo(s)`
+        : 'Sin coincidencias modificadas'
+    );
   },
 
   openSearchMatch: async (match) => {
@@ -2162,7 +2297,16 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   },
 
   appendConsoleLog: (level, text) => {
+    const cleanAnsi = text.replace(/\x1b\[[0-9;]*m/g, '');
+    const urlMatch = /(https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d{2,5}[^\s"']*)/i.exec(cleanAnsi);
+    const detected = urlMatch?.[1]?.replace('0.0.0.0', 'localhost');
     set((s) => ({
+      ...(detected
+        ? {
+            detectedDevUrl: detected,
+            ...(s.livePreviewMode === 'url' ? { livePreviewUrl: detected } : {}),
+          }
+        : {}),
       consoleEntries: [
         ...s.consoleEntries,
         {
@@ -2295,6 +2439,23 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
   },
 
+  runGitStash: async (action) => {
+    const root = get().workspaceRoot;
+    if (!root) return;
+    try {
+      const out = await gitStashAction(root, action);
+      await get().refreshWorkspaceTree();
+      get().pushToast(
+        'success',
+        action === 'push'
+          ? out || 'Cambios guardados en Stash'
+          : out || 'Stash recuperado en el árbol de trabajo'
+      );
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
   fetchWorkspaceGit: async () => {
     const root = get().workspaceRoot;
     if (!root) return;
@@ -2387,8 +2548,10 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         await saveAiCheckpoint(s.workspaceRoot, targetPath, prev);
         void tmSaveSnapshot(s.workspaceRoot, targetPath, prev, 'antes de parche IA');
       }
+      const rb = { filePath: targetPath, previousContent: prev };
       set({
-        lastAiRollback: { filePath: targetPath, previousContent: prev },
+        lastAiRollback: rb,
+        lastAiRollbacks: [rb],
       });
       s.updateWorkspaceFileContent(newCode, targetPath);
       await s.saveFileByPath(targetPath, false);
@@ -2398,14 +2561,87 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     }
   },
 
+  applyMultiAiPatchesToWorkspace: async (patches) => {
+    const s = get();
+    if (patches.length === 0) return;
+    const rollbacks: { filePath: string; previousContent: string }[] = [];
+    try {
+      for (const p of patches) {
+        let prev = s.workspaceFileContents[p.filePath];
+        if (prev === undefined && s.workspaceRoot && !p.filePath.startsWith('ssh://')) {
+          prev = await readWorkspaceFile(s.workspaceRoot, p.filePath).catch(() => '');
+        }
+        prev = prev ?? '';
+        rollbacks.push({ filePath: p.filePath, previousContent: prev });
+        if (s.workspaceRoot && !p.filePath.startsWith('ssh://')) {
+          await saveAiCheckpoint(s.workspaceRoot, p.filePath, prev);
+          void tmSaveSnapshot(s.workspaceRoot, p.filePath, prev, 'antes de parche multi-archivo IA');
+        }
+        s.updateWorkspaceFileContent(p.content, p.filePath);
+        await s.saveFileByPath(p.filePath, true);
+      }
+      set({
+        lastAiRollback: rollbacks[0] ?? null,
+        lastAiRollbacks: rollbacks,
+      });
+      get().pushToast(
+        'success',
+        patches.length === 1
+          ? 'Cambio aceptado y aplicado'
+          : `${patches.length} archivos modificados aplicados`
+      );
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
   rollbackLastAiPatch: async () => {
     const s = get();
-    if (!s.lastAiRollback) return;
-    const { filePath, previousContent } = s.lastAiRollback;
-    s.updateWorkspaceFileContent(previousContent, filePath);
-    await s.saveFileByPath(filePath, false);
-    set({ lastAiRollback: null });
-    get().pushToast('info', 'Último cambio IA revertido');
+    const list =
+      s.lastAiRollbacks.length > 0
+        ? s.lastAiRollbacks
+        : s.lastAiRollback
+          ? [s.lastAiRollback]
+          : [];
+    if (list.length === 0) return;
+    for (const item of list) {
+      s.updateWorkspaceFileContent(item.previousContent, item.filePath);
+      await s.saveFileByPath(item.filePath, true);
+    }
+    set({ lastAiRollback: null, lastAiRollbacks: [] });
+    get().pushToast(
+      'info',
+      list.length === 1 ? 'Último cambio IA revertido' : `${list.length} cambios IA revertidos`
+    );
+  },
+
+  loadProjectAiChat: (workspaceKey) => {
+    const storageKey = hashWorkspaceKey(workspaceKey || 'no-workspace');
+    const raw = isTauriEnvironment()
+      ? get().persistedSettings[storageKey]
+      : loadWebSetting(storageKey);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as AiChatMessage[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  saveProjectAiChat: (workspaceKey, messages) => {
+    const storageKey = hashWorkspaceKey(workspaceKey || 'no-workspace');
+    const compact = messages.slice(-30).map((m) => ({
+      role: m.role,
+      content: m.content,
+      attachedNames: m.attachedNames,
+      resolvedModel: m.resolvedModel,
+    }));
+    const raw = JSON.stringify(compact);
+    set((s) => ({
+      persistedSettings: { ...s.persistedSettings, [storageKey]: raw },
+    }));
+    void dbSaveSetting(storageKey, raw);
   },
 
   toggleSkillActive: (skillName) =>

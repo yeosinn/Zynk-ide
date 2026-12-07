@@ -453,6 +453,26 @@ pub fn git_checkout_branch(
 }
 
 #[tauri::command]
+pub fn git_stash_action(root_path: String, action: String) -> Result<String, String> {
+    let args: Vec<&str> = match action.as_str() {
+        "push" => vec!["-C", &root_path, "stash", "push", "-u", "-m", "ZynkIDE stash"],
+        "pop" => vec!["-C", &root_path, "stash", "pop"],
+        "list" => vec!["-C", &root_path, "stash", "list", "--oneline"],
+        _ => return Err("Acción stash no soportada".to_string()),
+    };
+    let out = silent_command("git")
+        .args(&args)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return Err(if err.is_empty() { stdout } else { err });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[tauri::command]
 pub fn git_stage_file(root_path: String, rel_path: String, stage: bool) -> Result<(), String> {
     let clean = rel_path.trim();
     if clean.is_empty() || clean.starts_with('-') {

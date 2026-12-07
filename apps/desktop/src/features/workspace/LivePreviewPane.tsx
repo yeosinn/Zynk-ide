@@ -25,6 +25,7 @@ export function LivePreviewPane() {
   const {
     livePreviewOpen,
     livePreviewUrl,
+    livePreviewMode,
     livePreviewEntryFile,
     livePreviewServerUrl,
     livePreviewWidth,
@@ -33,6 +34,7 @@ export function LivePreviewPane() {
     workspaceFileContents,
     setLivePreviewOpen,
     setLivePreviewUrl,
+    setLivePreviewMode,
     setLivePreviewWidth,
     openLivePreviewForFile,
   } = useZynkStore();
@@ -42,6 +44,10 @@ export function LivePreviewPane() {
   const [urlDraft, setUrlDraft] = useState(livePreviewUrl);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [logs, setLogs] = useState<PreviewConsoleMsg[]>([]);
+
+  useEffect(() => {
+    setUrlDraft(livePreviewUrl);
+  }, [livePreviewUrl]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -74,11 +80,14 @@ export function LivePreviewPane() {
   const isPreviewable = (p?: string | null) =>
     Boolean(p && /\.(html|htm|svg|md)$/i.test(p));
 
-  const targetFile = isPreviewable(workspaceActiveFile)
-    ? workspaceActiveFile!
-    : isPreviewable(livePreviewEntryFile)
-      ? livePreviewEntryFile!
-      : Object.keys(workspaceFileContents).find((k) => isPreviewable(k)) ?? null;
+  const targetFile =
+    livePreviewMode === 'url'
+      ? null
+      : isPreviewable(workspaceActiveFile)
+        ? workspaceActiveFile!
+        : isPreviewable(livePreviewEntryFile)
+          ? livePreviewEntryFile!
+          : Object.keys(workspaceFileContents).find((k) => isPreviewable(k)) ?? null;
 
   const isMarkdown = Boolean(targetFile && /\.md$/i.test(targetFile));
   const isHtmlOrSvg = Boolean(targetFile && /\.(html|htm|svg)$/i.test(targetFile));
@@ -157,21 +166,39 @@ export function LivePreviewPane() {
             <span className="truncate font-mono text-[11px] text-emerald-300">
               {targetFile.split(/[/\\]/).pop()}
             </span>
+            <button
+              onClick={() => setLivePreviewMode('url')}
+              className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              title="Cambiar a URL localhost del servidor dev"
+            >
+              URL
+            </button>
           </div>
         ) : (
-          <input
-            value={urlDraft}
-            onChange={(e) => setUrlDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                setLivePreviewUrl(urlDraft);
-                setReloadKey((k) => k + 1);
-              }
-            }}
-            placeholder="http://localhost:4100"
-            className="min-w-0 flex-1 rounded border px-2 py-0.5 font-mono text-[11px] outline-none"
-            style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-          />
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            <input
+              value={urlDraft}
+              onChange={(e) => setUrlDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setLivePreviewUrl(urlDraft);
+                  setReloadKey((k) => k + 1);
+                }
+              }}
+              placeholder="http://localhost:5173"
+              className="min-w-0 flex-1 rounded border px-2 py-0.5 font-mono text-[11px] outline-none"
+              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+            />
+            {Object.keys(workspaceFileContents).some((k) => isPreviewable(k)) && (
+              <button
+                onClick={() => setLivePreviewMode('auto')}
+                className="shrink-0 rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                title="Volver a previsualizar archivo HTML/MD"
+              >
+                Archivo
+              </button>
+            )}
+          </div>
         )}
 
         <div className="flex shrink-0 items-center gap-0.5 text-[var(--text-muted)]">

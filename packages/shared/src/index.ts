@@ -390,4 +390,15 @@ export interface GitCommitFileChange {
   path: string;
 }
 
+export interface WorkspaceProblemItem {
+  id: string;
+  filePath: string;
+  fileName: string;
+  severity: 'error' | 'warning';
+  message: string;
+  code?: string;
+  line: number;
+  column: number;
+}
+
 export type LanguageCode = 'es' | 'en' | 'fr' | 'pt' | 'de';

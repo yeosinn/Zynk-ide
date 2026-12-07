@@ -50,14 +50,19 @@ function flattenTree(entries: WorkspaceTreeEntry[]): string[] {
 }
 
 export function InteractiveTerminal({
+  sessionId = 'main',
   restartToken,
   sshProfile = null,
+  visible = true,
 }: {
+  sessionId?: string;
   restartToken: number;
   sshProfile?: SshProfile | null;
+  visible?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
   const workspaceRoot = useZynkStore((s) => s.workspaceRoot);
   const themeId = useZynkStore((s) => s.themeId);
   const themes = useZynkStore((s) => s.themes);
@@ -94,6 +99,7 @@ export function InteractiveTerminal({
       convertEol: !isTauriEnvironment(),
     });
     const fitAddon = new FitAddon();
+    fitRef.current = fitAddon;
     term.loadAddon(fitAddon);
     term.open(el);
     termRef.current = term;
@@ -111,7 +117,6 @@ export function InteractiveTerminal({
     fitSafely();
 
     let disposed = false;
-    const sessionId = 'main';
     let unlistenOut: (() => void) | undefined;
     let unlistenExit: (() => void) | undefined;
     let webLineBuffer = '';
@@ -287,8 +292,30 @@ export function InteractiveTerminal({
       }
       term.dispose();
       termRef.current = null;
+      fitRef.current = null;
     };
-  }, [restartToken, workspaceRoot, sshProfile?.id, ideSettings.terminalShell]);
+  }, [sessionId, restartToken, workspaceRoot, sshProfile?.id, ideSettings.terminalShell]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const term = termRef.current;
+    const fitAddon = fitRef.current;
+    const el = containerRef.current;
+    if (!term || !fitAddon || !el) return;
+    const timer = window.setTimeout(() => {
+      try {
+        if (el.clientWidth > 40 && el.clientHeight > 40) {
+          fitAddon.fit();
+          if (isTauriEnvironment() && term.cols > 0 && term.rows > 0) {
+            void ptyResize(sessionId, term.cols, term.rows);
+          }
+        }
+      } catch {
+        // ignore fit timing race
+      }
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [visible, sessionId]);
 
   return (
     <div

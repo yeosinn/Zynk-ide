@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
 import type { AiImageAttachment, WorkspaceTreeEntry } from '@zynkide/shared';
-import { Check, ChevronDown, ChevronUp, EyeOff, FileCode2, ImagePlus, Paperclip, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, EyeOff, FileCode2, ImagePlus, Paperclip, RotateCcw, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
 import { readWorkspaceFile } from '../../core/bridge';
 import { useT } from '../../core/i18n';
@@ -51,6 +51,29 @@ async function fileToAttachment(file: File): Promise<AiImageAttachment> {
   });
 }
 
+function resolvePatchTargetPath(
+  hintPath: string | undefined,
+  activeFile: string | null,
+  workspaceRoot: string | null,
+  workspacePaths: string[]
+): string | null {
+  if (!hintPath) return activeFile;
+  const cleanHint = hintPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const matched = workspacePaths.find((p) => {
+    const norm = p.replace(/\\/g, '/');
+    return norm === cleanHint || norm.endsWith(`/${cleanHint}`);
+  });
+  if (matched) return matched;
+  if (activeFile && activeFile.replace(/\\/g, '/').endsWith(`/${cleanHint}`)) {
+    return activeFile;
+  }
+  if (workspaceRoot && !workspaceRoot.startsWith('virtual://')) {
+    const sep = workspaceRoot.includes('\\') ? '\\' : '/';
+    return `${workspaceRoot.replace(/[/\\]+$/, '')}${sep}${cleanHint.replace(/\//g, sep)}`;
+  }
+  return cleanHint;
+}
+
 export function AiAgentPanel() {
   const {
     aiConfig,
@@ -72,15 +95,18 @@ export function AiAgentPanel() {
     toggleEditorRightPanel,
     setPureCodeMode,
     saveAiConfig,
-    applyAiPatchToWorkspace,
+    applyMultiAiPatchesToWorkspace,
     rollbackLastAiPatch,
+    loadProjectAiChat,
+    saveProjectAiChat,
     clearAiRepairRequest,
     pushToast,
   } = useZynkStore();
   const t = useT();
 
+  const chatKey = workspaceRoot || 'global';
   const [prompt, setPrompt] = useState('');
-  const [messages, setMessages] = useState<AiChatMessage[]>([]);
+  const [messages, setMessages] = useState<AiChatMessage[]>(() => loadProjectAiChat(chatKey));
   const [busy, setBusy] = useState(false);
   const [images, setImages] = useState<AiImageAttachment[]>([]);
   const [attachedPaths, setAttachedPaths] = useState<string[]>([]);
@@ -88,13 +114,28 @@ export function AiAgentPanel() {
   const [filePickerOpen, setFilePickerOpen] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [attachedInlineExtras, setAttachedInlineExtras] = useState<{ name: string; content: string }[]>([]);
-  const [pendingPatch, setPendingPatch] = useState<{
-    filename: string;
-    original: string;
-    modified: string;
-  } | null>(null);
+  const [pendingPatches, setPendingPatches] = useState<
+    { filename: string; original: string; modified: string }[]
+  >([]);
+  const [activePatchIdx, setActivePatchIdx] = useState(0);
   const [diffExpanded, setDiffExpanded] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const hydratedChatKeyRef = useRef<string>(chatKey);
+
+  useEffect(() => {
+    if (hydratedChatKeyRef.current !== chatKey) {
+      hydratedChatKeyRef.current = chatKey;
+      setMessages(loadProjectAiChat(chatKey));
+      setPendingPatches([]);
+      setDiffExpanded(false);
+    }
+  }, [chatKey, loadProjectAiChat]);
+
+  useEffect(() => {
+    if (hydratedChatKeyRef.current === chatKey) {
+      saveProjectAiChat(chatKey, messages);
+    }
+  }, [chatKey, messages, saveProjectAiChat]);
 
   const executePrompt = async (customPrompt?: string, customErr?: string) => {
     const q = (customPrompt ?? prompt).trim();
@@ -173,13 +214,33 @@ export function AiAgentPanel() {
         void saveAiConfig({ ...aiConfig, model: reply.resolvedModel });
       }
       setMessages((prev) => [...prev, reply]);
-      if (reply.proposedCode && targetFilePath) {
-        setPendingPatch({
-          filename: targetFilePath,
-          original: code,
-          modified: reply.proposedCode,
-        });
-        setDiffExpanded(false);
+      const rawList =
+        reply.proposedPatches && reply.proposedPatches.length > 0
+          ? reply.proposedPatches
+          : reply.proposedCode
+            ? [{ filePath: undefined, code: reply.proposedCode }]
+            : [];
+      if (rawList.length > 0) {
+        const wsPaths = flattenWorkspacePaths(workspaceTree);
+        const resolvedList: { filename: string; original: string; modified: string }[] = [];
+        for (const item of rawList) {
+          const dest = resolvePatchTargetPath(item.filePath, targetFilePath, workspaceRoot, wsPaths);
+          if (!dest) continue;
+          let orig = workspaceFileContents[dest];
+          if (orig === undefined && workspaceRoot && !dest.startsWith('ssh://')) {
+            orig = await readWorkspaceFile(workspaceRoot, dest).catch(() => '');
+          }
+          resolvedList.push({
+            filename: dest,
+            original: orig ?? '',
+            modified: item.code,
+          });
+        }
+        if (resolvedList.length > 0) {
+          setPendingPatches(resolvedList);
+          setActivePatchIdx(0);
+          setDiffExpanded(false);
+        }
       }
     } catch (err) {
       setMessages((prev) => [
@@ -364,6 +425,15 @@ export function AiAgentPanel() {
               Deshacer
             </button>
           )}
+          {messages.length > 0 && (
+            <button
+              onClick={() => setMessages([])}
+              className="rounded p-0.5 text-[var(--text-muted)] hover:text-red-400"
+              title="Limpiar historial de chat de este proyecto"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          )}
           <button
             onClick={() => setSettingsOpen(true, 'ai')}
             className="text-[10.5px] text-indigo-400 hover:underline"
@@ -473,11 +543,14 @@ export function AiAgentPanel() {
                   canProposeChange={Boolean(workspaceActiveFile)}
                   onProposeCode={(nextCode) => {
                     if (!workspaceActiveFile) return;
-                    setPendingPatch({
-                      filename: workspaceActiveFile,
-                      original: workspaceFileContents[workspaceActiveFile] ?? '',
-                      modified: nextCode,
-                    });
+                    setPendingPatches([
+                      {
+                        filename: workspaceActiveFile,
+                        original: workspaceFileContents[workspaceActiveFile] ?? '',
+                        modified: nextCode,
+                      },
+                    ]);
+                    setActivePatchIdx(0);
                     setDiffExpanded(true);
                   }}
                 />
@@ -520,9 +593,17 @@ export function AiAgentPanel() {
 
       {/* Composer with Docked Pending Changes + Attachments & Screenshots */}
       <div className="space-y-2 border-t p-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
-        {pendingPatch && (() => {
-          const stats = countDiffStats(pendingPatch.original, pendingPatch.modified);
-          const shortName = pendingPatch.filename.split(/[/\\]/).pop() ?? pendingPatch.filename;
+        {pendingPatches.length > 0 && (() => {
+          const safeIdx = Math.min(activePatchIdx, pendingPatches.length - 1);
+          const activePatch = pendingPatches[safeIdx];
+          const totals = pendingPatches.reduce(
+            (acc, p) => {
+              const s = countDiffStats(p.original, p.modified);
+              return { added: acc.added + s.added, removed: acc.removed + s.removed };
+            },
+            { added: 0, removed: 0 }
+          );
+          const activeName = activePatch.filename.split(/[/\\]/).pop() ?? activePatch.filename;
           return (
             <div
               className="overflow-hidden rounded-lg border shadow-md"
@@ -535,13 +616,15 @@ export function AiAgentPanel() {
                 <div className="flex min-w-0 items-center gap-1.5">
                   <FileCode2 className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
                   <span className="truncate font-mono font-medium text-[var(--text-primary)]">
-                    {shortName}
+                    {pendingPatches.length > 1
+                      ? `${pendingPatches.length} archivos`
+                      : activeName}
                   </span>
                   <span className="rounded bg-emerald-500/15 px-1 font-mono text-[10px] text-emerald-300">
-                    +{stats.added}
+                    +{totals.added}
                   </span>
                   <span className="rounded bg-red-500/15 px-1 font-mono text-[10px] text-red-300">
-                    -{stats.removed}
+                    -{totals.removed}
                   </span>
                 </div>
 
@@ -558,7 +641,7 @@ export function AiAgentPanel() {
                   <button
                     type="button"
                     onClick={() => {
-                      setPendingPatch(null);
+                      setPendingPatches([]);
                       setDiffExpanded(false);
                     }}
                     className="flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[10.5px] font-medium text-red-300 transition hover:bg-red-500/20"
@@ -569,30 +652,92 @@ export function AiAgentPanel() {
                   <button
                     type="button"
                     onClick={async () => {
-                      await applyAiPatchToWorkspace(pendingPatch.modified, pendingPatch.filename);
-                      setPendingPatch(null);
+                      await applyMultiAiPatchesToWorkspace(
+                        pendingPatches.map((p) => ({ filePath: p.filename, content: p.modified }))
+                      );
+                      setPendingPatches([]);
                       setDiffExpanded(false);
                     }}
                     className="flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-0.5 text-[10.5px] font-medium text-white transition hover:bg-emerald-500"
                   >
                     <Check className="h-3 w-3" />
-                    Aceptar
+                    {pendingPatches.length > 1 ? 'Aceptar todo' : 'Aceptar'}
                   </button>
                 </div>
               </div>
 
+              {pendingPatches.length > 1 && (
+                <div
+                  className="flex flex-wrap gap-1 border-t px-2 py-1.5"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  {pendingPatches.map((item, idx) => {
+                    const name = item.filename.split(/[/\\]/).pop() ?? item.filename;
+                    const st = countDiffStats(item.original, item.modified);
+                    const isSel = idx === safeIdx;
+                    return (
+                      <div
+                        key={`${item.filename}-${idx}`}
+                        onClick={() => {
+                          setActivePatchIdx(idx);
+                          setDiffExpanded(true);
+                        }}
+                        className={`flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                          isSel
+                            ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-200'
+                            : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <span className="max-w-[120px] truncate">{name}</span>
+                        <span className="text-emerald-400">+{st.added}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingPatches((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          className="ml-0.5 rounded hover:text-red-400"
+                          title="Descartar solo este archivo"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {diffExpanded && (
                 <div className="h-52 border-t" style={{ borderColor: 'var(--border-hairline)' }}>
                   <ZynkDiffViewer
-                    filename={pendingPatch.filename}
-                    original={pendingPatch.original}
-                    modified={pendingPatch.modified}
+                    filename={activePatch.filename}
+                    original={activePatch.original}
+                    modified={activePatch.modified}
                   />
                 </div>
               )}
             </div>
           );
         })()}
+
+        {!busy && !prompt.trim() && workspaceActiveFile && (
+          <div className="flex flex-wrap gap-1">
+            {[
+              { label: 'Explicar', text: 'Explica qué hace este archivo paso a paso.' },
+              { label: 'Corregir', text: 'Busca errores de lógica o tipos en este archivo, corrígelos y devuelve la versión lista para aplicar.' },
+              { label: 'Refactor', text: 'Mejora la claridad y estructura de este archivo sin cambiar su comportamiento.' },
+            ].map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() => setPrompt(chip.text)}
+                className="rounded border border-[var(--border-hairline)] px-2 py-0.5 text-[10px] text-[var(--text-muted)] transition hover:border-indigo-500/40 hover:text-indigo-300"
+              >
+                /{chip.label.toLowerCase()}
+              </button>
+            ))}
+          </div>
+        )}
         {(images.length > 0 || attachedPaths.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5">
             {attachedPaths.map((p) => (

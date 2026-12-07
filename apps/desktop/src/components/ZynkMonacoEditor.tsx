@@ -13,6 +13,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { initMonacoEnvironment, languageFromFilename, monacoModelPath } from '../core/monacoSetup';
+import type { WorkspaceProblemItem } from '@zynkide/shared';
 import type { YjsCollabSession } from '../core/apiClient';
 import { useT } from '../core/i18n';
 import { useZynkStore } from '../core/store';
@@ -86,7 +87,7 @@ export function ZynkMonacoEditor({
   const pendingRevealLocation = useZynkStore((s) => s.pendingRevealLocation);
   const clearPendingRevealLocation = useZynkStore((s) => s.clearPendingRevealLocation);
   const setCursorPosition = useZynkStore((s) => s.setCursorPosition);
-  const setDiagnostics = useZynkStore((s) => s.setDiagnostics);
+  const setWorkspaceProblems = useZynkStore((s) => s.setWorkspaceProblems);
   const saveFileByPath = useZynkStore((s) => s.saveFileByPath);
   const t = useT();
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
@@ -248,19 +249,45 @@ export function ZynkMonacoEditor({
       setCtxMenu({ x: e.event.posx, y: e.event.posy, items });
     });
 
-    const markerDisposable = monacoInstance.editor.onDidChangeMarkers((uris: monaco.Uri[]) => {
-      const model = editor.getModel();
-      if (!model) return;
-      if (uris.some((u: monaco.Uri) => u.toString() === model.uri.toString())) {
-        const markers = monacoInstance.editor.getModelMarkers({ resource: model.uri });
-        const errors = markers.filter(
-          (m: monaco.editor.IMarker) => m.severity === monacoInstance.MarkerSeverity.Error
-        ).length;
-        const warnings = markers.filter(
-          (m: monaco.editor.IMarker) => m.severity === monacoInstance.MarkerSeverity.Warning
-        ).length;
-        setDiagnostics(errors, warnings);
+    const markerDisposable = monacoInstance.editor.onDidChangeMarkers(() => {
+      const allMarkers = monacoInstance.editor.getModelMarkers({});
+      const root = useZynkStore.getState().workspaceRoot;
+      const problems: WorkspaceProblemItem[] = [];
+      for (const m of allMarkers) {
+        if (
+          m.severity !== monacoInstance.MarkerSeverity.Error &&
+          m.severity !== monacoInstance.MarkerSeverity.Warning
+        ) {
+          continue;
+        }
+        const uriStr = m.resource.toString();
+        if (uriStr.includes('zynk-') || uriStr.includes('/node_modules/')) continue;
+
+        let rel = uriStr.replace(/^file:\/\/\/(?:workspace|mission)\//, '');
+        if (rel === uriStr) rel = m.resource.path.replace(/^\/+/, '');
+        let filePath = rel;
+        if (root && !root.startsWith('virtual://')) {
+          const sep = root.includes('\\') ? '\\' : '/';
+          filePath = `${root.replace(/[/\\]+$/, '')}${sep}${rel.replace(/\//g, sep)}`;
+        }
+        const rawCode =
+          typeof m.code === 'object' && m.code !== null
+            ? String((m.code as { value?: string | number }).value ?? '')
+            : m.code !== undefined
+              ? String(m.code)
+              : undefined;
+        problems.push({
+          id: `${uriStr}:${m.startLineNumber}:${m.startColumn}:${m.message}`,
+          filePath,
+          fileName: rel.split('/').pop() ?? rel,
+          severity: m.severity === monacoInstance.MarkerSeverity.Error ? 'error' : 'warning',
+          message: m.message,
+          code: rawCode,
+          line: m.startLineNumber,
+          column: m.startColumn,
+        });
       }
+      setWorkspaceProblems(problems);
     });
 
     editor.onDidDispose(() => {

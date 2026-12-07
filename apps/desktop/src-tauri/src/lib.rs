@@ -106,6 +106,7 @@ pub fn run() {
             github_git::git_push_repo,
             github_git::git_list_branches,
             github_git::git_checkout_branch,
+            github_git::git_stash_action,
             github_git::git_stage_file,
             github_git::git_discard_file,
             github_git::git_commit_history,

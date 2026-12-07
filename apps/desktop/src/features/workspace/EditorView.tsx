@@ -24,6 +24,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ReplaceAll,
   Search,
   Server,
   Sparkles,
@@ -402,6 +403,7 @@ export function EditorView({
     workspaceFileContents,
     workspaceSavedContents,
     workspaceScripts,
+    detectedDevUrl,
     searchQuery,
     searchCaseSensitive,
     searchResults,
@@ -451,7 +453,9 @@ export function EditorView({
     openInSplit,
     updateWorkspaceFileContent,
     runWorkspaceSearch,
+    replaceWorkspaceSearch,
     openSearchMatch,
+    openDevPreview,
     closeGitDiff,
     toggleLongRunningProcess,
     toggleEditorRightPanel,
@@ -482,6 +486,8 @@ export function EditorView({
   const [symbolsOpen, setSymbolsOpen] = useState(false);
   const [symbols, setSymbols] = useState<LspSymbolInfo[]>([]);
   const [nodeTipDismissed, setNodeTipDismissed] = useState(false);
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [searchUseRegex, setSearchUseRegex] = useState(false);
 
   useEffect(() => {
     const el = sidebarRef.current;
@@ -1073,6 +1079,17 @@ export function EditorView({
                         className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
                       />
                       <button
+                        onClick={() => setSearchUseRegex((v) => !v)}
+                        className={`rounded px-1 font-mono text-[10px] ${
+                          searchUseRegex
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                        title="Expresión regular (Regex)"
+                      >
+                        .*
+                      </button>
+                      <button
                         onClick={() => void runWorkspaceSearch(searchQuery, !searchCaseSensitive)}
                         className={`rounded px-1 font-mono text-[10px] ${
                           searchCaseSensitive
@@ -1084,31 +1101,79 @@ export function EditorView({
                         Aa
                       </button>
                     </div>
+                    <div className="flex items-center gap-1.5">
+                      <div
+                        className="flex min-w-0 flex-1 items-center gap-1.5 rounded border px-2 py-1"
+                        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                      >
+                        <ReplaceAll className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                        <input
+                          value={replaceQuery}
+                          onChange={(e) => setReplaceQuery(e.target.value)}
+                          placeholder="Reemplazar por..."
+                          className="w-full bg-transparent text-xs outline-none placeholder:text-[var(--text-muted)]"
+                        />
+                      </div>
+                      <button
+                        disabled={!searchQuery.trim() || searchResults.length === 0}
+                        onClick={() =>
+                          void replaceWorkspaceSearch({
+                            query: searchQuery,
+                            replacement: replaceQuery,
+                            caseSensitive: searchCaseSensitive,
+                            useRegex: searchUseRegex,
+                          })
+                        }
+                        className="shrink-0 rounded bg-indigo-600/90 px-2 py-1 text-[10.5px] font-medium text-white transition hover:bg-indigo-500 disabled:opacity-40"
+                        title="Reemplazar todas las coincidencias encontradas"
+                      >
+                        Reemplazar
+                      </button>
+                    </div>
                     <div className="text-[10.5px] text-[var(--text-muted)]">
                       {searchQuery.trim()
                         ? `${searchResults.length} coincidencias`
-                        : 'Escribe para buscar en archivos de texto'}
+                        : 'Escribe para buscar y reemplazar en archivos'}
                     </div>
                   </div>
 
                   <div className="flex-1 space-y-1 overflow-y-auto p-1.5">
                     {searchResults.map((hit, idx) => (
-                      <button
+                      <div
                         key={`${hit.path}:${hit.line}:${idx}`}
-                        onClick={() => void openSearchMatch(hit)}
-                        className="flex w-full flex-col rounded px-2 py-1.5 text-left transition hover:bg-white/[0.05]"
+                        className="group flex items-center gap-1 rounded px-2 py-1.5 transition hover:bg-white/[0.05]"
                       >
-                        <div className="flex w-full items-center justify-between gap-2 font-mono text-[10.5px]">
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <FileIcon name={hit.path.split('/').pop() ?? hit.path} />
-                            <span className="truncate text-indigo-400">{hit.path}</span>
-                          </span>
-                          <span className="shrink-0 text-[var(--text-muted)]">:{hit.line}</span>
-                        </div>
-                        <div className="truncate pl-5 font-mono text-[11px] text-[var(--text-secondary)]">
-                          {hit.preview}
-                        </div>
-                      </button>
+                        <button
+                          onClick={() => void openSearchMatch(hit)}
+                          className="flex min-w-0 flex-1 flex-col text-left"
+                        >
+                          <div className="flex w-full items-center justify-between gap-2 font-mono text-[10.5px]">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <FileIcon name={hit.path.split('/').pop() ?? hit.path} />
+                              <span className="truncate text-indigo-400">{hit.path}</span>
+                            </span>
+                            <span className="shrink-0 text-[var(--text-muted)]">:{hit.line}</span>
+                          </div>
+                          <div className="truncate pl-5 font-mono text-[11px] text-[var(--text-secondary)]">
+                            {hit.preview}
+                          </div>
+                        </button>
+                        <button
+                          onClick={() =>
+                            void replaceWorkspaceSearch({
+                              query: searchQuery,
+                              replacement: replaceQuery,
+                              caseSensitive: searchCaseSensitive,
+                              useRegex: searchUseRegex,
+                              relPath: hit.path,
+                            })
+                          }
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[9.5px] text-indigo-300 opacity-0 transition hover:bg-indigo-500/20 group-hover:opacity-100"
+                          title={`Reemplazar en ${hit.path}`}
+                        >
+                          <ReplaceAll className="h-3 w-3" />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -1311,6 +1376,17 @@ export function EditorView({
                 </button>
               )}
 
+              {workspaceScripts.some((sc) => ['dev', 'start', 'preview'].includes(sc.name)) && (
+                <button
+                  onClick={() => void openDevPreview()}
+                  className="hidden items-center gap-1 whitespace-nowrap rounded border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[10.5px] font-medium text-indigo-200 transition hover:bg-indigo-500/25 md:flex"
+                  title={detectedDevUrl ? `Abrir ${detectedDevUrl}` : 'Iniciar Dev Server y abrir Live Preview'}
+                >
+                  <Globe className="h-3 w-3 text-indigo-300" />
+                  Dev Preview
+                </button>
+              )}
+
               {workspaceActiveFile && (
                 <>
                   <button
@@ -1493,6 +1569,37 @@ export function EditorView({
             )}
           </div>
 
+          {!gitDiffPreview && workspaceActiveFile && (() => {
+            const rel = workspaceRoot
+              ? relPathFromAbs(workspaceRoot, workspaceActiveFile)
+              : workspaceActiveFile;
+            const segments = rel.split(/[/\\]/).filter(Boolean);
+            return (
+              <div
+                className="flex h-6 shrink-0 items-center gap-1 overflow-x-auto border-b px-3 font-mono text-[10.5px] text-[var(--text-muted)]"
+                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+              >
+                {segments.map((seg, idx) => {
+                  const isLast = idx === segments.length - 1;
+                  return (
+                    <span key={`${seg}-${idx}`} className="flex shrink-0 items-center gap-1">
+                      {idx > 0 && <ChevronRight className="h-2.5 w-2.5 opacity-60" />}
+                      <button
+                        onClick={() => (isLast ? void handleLoadSymbols() : setQuickOpenOpen(true))}
+                        className={`flex items-center gap-1 rounded px-1 py-0.5 transition hover:bg-white/[0.05] ${
+                          isLast ? 'font-medium text-[var(--text-primary)]' : 'hover:text-[var(--text-secondary)]'
+                        }`}
+                        title={isLast ? 'Ver símbolos del archivo' : 'Ir rápido a otro archivo (Ctrl+P)'}
+                      >
+                        {isLast && <FileIcon name={seg} />}
+                        <span>{seg}</span>
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            );
+          })()}
           {!gitDiffPreview && workspaceActiveFile && isHttpFile && <HttpClientBanner content={activeCode} />}
           {!nodeTipDismissed &&
             isTauriEnvironment() &&

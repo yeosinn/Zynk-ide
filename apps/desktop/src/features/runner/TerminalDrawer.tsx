@@ -1,11 +1,14 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import {
+  AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   CircleX,
   ExternalLink,
   Lightbulb,
+  Plus,
   RotateCw,
   Server,
   Sparkles,
@@ -42,12 +45,14 @@ export function TerminalDrawer({
     sshTerminalTrigger,
     testResultsByMission,
     activeMissionId,
+    workspaceProblems,
     lastErrorDiagnosis,
     setTerminalHeight,
     toggleConsole,
     toggleConsoleExpanded,
     setConsoleTab,
     clearConsole,
+    jumpToProblem,
     applyErrorDoctorFix,
     triggerAiErrorRepair,
     dismissErrorDoctor,
@@ -55,20 +60,49 @@ export function TerminalDrawer({
   } = useZynkStore();
   const t = useT();
 
-  const [ptyRestartToken, setPtyRestartToken] = useState(0);
-  const [ptyMode, setPtyMode] = useState<'local' | 'ssh'>('local');
+  const [terminals, setTerminals] = useState<
+    { id: string; title: string; mode: 'local' | 'ssh'; restartToken: number }[]
+  >([{ id: 'main', title: 'Terminal 1', mode: 'local', restartToken: 0 }]);
+  const [activeTermId, setActiveTermId] = useState('main');
 
   useEffect(() => {
     if (sshTerminalTrigger > 0) {
-      setPtyMode('ssh');
+      setTerminals((prev) =>
+        prev.map((term) =>
+          term.id === activeTermId ? { ...term, mode: 'ssh' } : term
+        )
+      );
     }
-  }, [sshTerminalTrigger]);
+  }, [sshTerminalTrigger, activeTermId]);
 
   if (!consoleOpen) return null;
 
   const testResults = testResultsByMission[activeMissionId] ?? [];
   const activeSshProfile = sshProfiles.find((p) => p.id === activeSshProfileId) ?? null;
-  const isSshMode = ptyMode === 'ssh' && Boolean(activeSshProfile);
+  const currentTerm = terminals.find((term) => term.id === activeTermId) ?? terminals[0];
+  const isSshMode = currentTerm.mode === 'ssh' && Boolean(activeSshProfile);
+
+  const addTerminalTab = (mode: 'local' | 'ssh' = 'local') => {
+    const id = `term-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const nextNum = terminals.length + 1;
+    setTerminals((prev) => [
+      ...prev,
+      { id, title: mode === 'ssh' ? `SSH ${nextNum}` : `Terminal ${nextNum}`, mode, restartToken: 0 },
+    ]);
+    setActiveTermId(id);
+    setConsoleTab('terminal');
+  };
+
+  const closeTerminalTab = (id: string) => {
+    setTerminals((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((item) => item.id !== id);
+      if (activeTermId === id) {
+        setActiveTermId(next[next.length - 1].id);
+      }
+      return next;
+    });
+  };
 
   const startHeightDrag = (startEvt: MouseEvent) => {
     startEvt.preventDefault();
@@ -125,7 +159,25 @@ export function TerminalDrawer({
                   : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
               }`}
             >
-              {isTauriEnvironment() ? t.tabTerminal : t.tabWebShell}
+              {isTauriEnvironment() ? t.tabTerminal : t.tabWebShell} ({terminals.length})
+            </button>
+          )}
+
+          {showTerminalInput && (
+            <button
+              onClick={() => setConsoleTab('problems')}
+              className={`flex items-center gap-1 border-b py-1.5 text-[11px] font-medium transition ${
+                consoleTab === 'problems'
+                  ? 'border-indigo-500 text-[var(--text-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+              }`}
+            >
+              <span>Problemas</span>
+              {workspaceProblems.length > 0 && (
+                <span className="rounded-full bg-red-500/20 px-1.5 font-mono text-[9.5px] text-red-300">
+                  {workspaceProblems.length}
+                </span>
+              )}
             </button>
           )}
 
@@ -161,13 +213,59 @@ export function TerminalDrawer({
               : workspaceRoot ?? '~'}
           </span>
 
+          {showTerminalInput && consoleTab === 'terminal' && (
+            <div className="flex max-w-[280px] items-center gap-1 overflow-x-auto">
+              {terminals.map((term) => {
+                const active = term.id === currentTerm.id;
+                return (
+                  <div
+                    key={term.id}
+                    onClick={() => setActiveTermId(term.id)}
+                    className={`flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition ${
+                      active
+                        ? 'border-indigo-500/50 bg-indigo-500/15 text-[var(--text-primary)]'
+                        : 'border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <TerminalIcon className="h-2.5 w-2.5 shrink-0" />
+                    <span className="whitespace-nowrap">{term.title}</span>
+                    {terminals.length > 1 && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeTerminalTab(term.id);
+                        }}
+                        className="rounded hover:text-red-400"
+                        title="Cerrar terminal"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              <button
+                onClick={() => addTerminalTab('local')}
+                className="rounded border border-[var(--border-hairline)] p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                title="Nueva pestaña de terminal"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
           {showTerminalInput && consoleTab === 'terminal' && sshConnected && activeSshProfile && (
             <div className="flex items-center gap-1 rounded border border-[var(--border-hairline)] p-0.5 text-[10px]">
               <button
-                onClick={() => {
-                  setPtyMode('local');
-                  setPtyRestartToken((n) => n + 1);
-                }}
+                onClick={() =>
+                  setTerminals((prev) =>
+                    prev.map((term) =>
+                      term.id === currentTerm.id
+                        ? { ...term, mode: 'local', title: term.title.replace(/^SSH/, 'Terminal'), restartToken: term.restartToken + 1 }
+                        : term
+                    )
+                  )
+                }
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
                   !isSshMode ? 'bg-indigo-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                 }`}
@@ -176,10 +274,15 @@ export function TerminalDrawer({
                 {t.terminalLocal}
               </button>
               <button
-                onClick={() => {
-                  setPtyMode('ssh');
-                  setPtyRestartToken((n) => n + 1);
-                }}
+                onClick={() =>
+                  setTerminals((prev) =>
+                    prev.map((term) =>
+                      term.id === currentTerm.id
+                        ? { ...term, mode: 'ssh', title: term.title.replace(/^Terminal/, 'SSH'), restartToken: term.restartToken + 1 }
+                        : term
+                    )
+                  )
+                }
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
                   isSshMode ? 'bg-emerald-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                 }`}
@@ -194,7 +297,15 @@ export function TerminalDrawer({
         <div className="flex items-center gap-1 text-[var(--text-muted)]">
           {showTerminalInput && consoleTab === 'terminal' ? (
             <button
-              onClick={() => setPtyRestartToken((n) => n + 1)}
+              onClick={() =>
+                setTerminals((prev) =>
+                  prev.map((term) =>
+                    term.id === currentTerm.id
+                      ? { ...term, restartToken: term.restartToken + 1 }
+                      : term
+                  )
+                )
+              }
               className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
               title="Reiniciar Shell en carpeta actual"
             >
@@ -242,18 +353,81 @@ export function TerminalDrawer({
         </div>
       </div>
 
-      {/* Keep InteractiveTerminal mounted across tab switches when showTerminalInput is enabled */}
+      {/* Keep mounted InteractiveTerminal instances across tab switches */}
       {showTerminalInput && (
         <div className={consoleTab === 'terminal' ? 'min-h-0 flex-1' : 'hidden'}>
-          <InteractiveTerminal
-            key={isSshMode ? `ssh-${activeSshProfile?.id ?? 'none'}` : 'local'}
-            restartToken={ptyRestartToken}
-            sshProfile={isSshMode ? activeSshProfile : null}
-          />
+          {terminals.map((term) => {
+            const visible = consoleTab === 'terminal' && term.id === currentTerm.id;
+            const termSsh = term.mode === 'ssh' && Boolean(activeSshProfile);
+            return (
+              <div key={term.id} className={term.id === currentTerm.id ? 'h-full w-full' : 'hidden'}>
+                <InteractiveTerminal
+                  sessionId={term.id}
+                  restartToken={term.restartToken}
+                  sshProfile={termSsh ? activeSshProfile : null}
+                  visible={visible}
+                />
+              </div>
+            );
+          })}
         </div>
       )}
 
-      {consoleTab !== 'terminal' && (
+      {consoleTab === 'problems' && (
+        <div className="selectable-text flex-1 overflow-y-auto px-3 py-2 text-xs">
+          {workspaceProblems.length === 0 ? (
+            <div className="flex items-center gap-2 py-2 text-[var(--text-muted)]">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Sin errores ni advertencias de sintaxis/tipos en los archivos abiertos.</span>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {workspaceProblems.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-2 rounded-md border border-transparent px-2 py-1.5 transition hover:border-[var(--border-hairline)] hover:bg-white/[0.03]"
+                >
+                  <button
+                    onClick={() => void jumpToProblem(p)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    {p.severity === 'error' ? (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    )}
+                    <span className="truncate font-mono text-[11px] text-indigo-300">
+                      {p.fileName}:{p.line}:{p.column}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-primary)]">
+                      {p.message}
+                    </span>
+                    {p.code && (
+                      <span className="shrink-0 rounded bg-white/[0.06] px-1 font-mono text-[10px] text-[var(--text-muted)]">
+                        {p.code}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    onClick={() => {
+                      void jumpToProblem(p).then(() =>
+                        triggerAiErrorRepair(`${p.fileName}:${p.line}:${p.column} - ${p.message}`)
+                      );
+                    }}
+                    className="flex shrink-0 items-center gap-1 rounded bg-indigo-500/15 px-2 py-0.5 text-[10.5px] text-indigo-300 hover:bg-indigo-500/25"
+                    title="Arreglar este problema con IA"
+                  >
+                    <Sparkles className="h-2.5 w-2.5" />
+                    IA
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {consoleTab !== 'terminal' && consoleTab !== 'problems' && (
         <div className="selectable-text flex-1 overflow-y-auto px-3 py-2 font-mono text-xs">
           {consoleTab === 'output' && lastErrorDiagnosis && (() => {
             const isTip = lastErrorDiagnosis.severity === 'tip';

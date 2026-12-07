@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowDownToLine,
   ArrowUpFromLine,
   ChevronDown,
@@ -37,6 +39,7 @@ export function GitSourceControlPanel() {
     pushWorkspaceGit,
     fetchWorkspaceGit,
     checkoutGitBranch,
+    runGitStash,
     stageWorkspaceFile,
     discardWorkspaceFile,
     commitWorkspaceGit,
@@ -143,6 +146,20 @@ export function GitSourceControlPanel() {
               <Plus className="h-3 w-3" />
             </button>
             <button
+              onClick={() => void runGitStash('push')}
+              className="rounded p-1 hover:text-[var(--text-primary)]"
+              title="Git Stash (guardar cambios temporalmente)"
+            >
+              <Archive className="h-3 w-3" />
+            </button>
+            <button
+              onClick={() => void runGitStash('pop')}
+              className="rounded p-1 hover:text-[var(--text-primary)]"
+              title="Git Stash Pop (recuperar último stash)"
+            >
+              <ArchiveRestore className="h-3 w-3" />
+            </button>
+            <button
               onClick={() => void fetchWorkspaceGit()}
               className="rounded p-1 hover:text-[var(--text-primary)]"
               title="Git Fetch"
@@ -241,6 +258,13 @@ export function GitSourceControlPanel() {
             <input
               value={newBranchName}
               onChange={(e) => setNewBranchName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newBranchName.trim()) {
+                  void checkoutGitBranch(newBranchName.trim(), true);
+                  setNewBranchName('');
+                  setBranchCreatorOpen(false);
+                }
+              }}
               placeholder="feat/nueva-rama"
               className="min-w-0 flex-1 rounded border px-2 py-1 font-mono text-[11px] outline-none"
               style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}

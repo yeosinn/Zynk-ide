@@ -429,6 +429,16 @@ export async function gitCheckoutBranch(
   return tauriInvoke<string>('git_checkout_branch', { rootPath, branchName, createNew });
 }
 
+export async function gitStashAction(
+  rootPath: string,
+  action: 'push' | 'pop' | 'list'
+): Promise<string> {
+  if (isVirtualWorkspace(rootPath) || !isTauriEnvironment()) {
+    throw new Error('Git Stash requiere la app Desktop');
+  }
+  return tauriInvoke<string>('git_stash_action', { rootPath, action });
+}
+
 export async function gitStageFile(
   rootPath: string,
   relPath: string,

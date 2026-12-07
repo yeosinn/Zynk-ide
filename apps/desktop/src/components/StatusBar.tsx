@@ -58,6 +58,7 @@ export function StatusBar() {
     setIconStyle,
     setPureCodeMode,
     setIdeSidebarTab,
+    setConsoleTab,
     setSettingsOpen,
     setView,
     probeLspServers,
@@ -243,7 +244,11 @@ export function StatusBar() {
         )}
 
         {(inLearnStudio || view === 'editor') && (
-          <span className="flex items-center gap-2">
+          <button
+            onClick={() => setConsoleTab('problems')}
+            className="flex items-center gap-2 rounded px-1 py-0.5 transition hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+            title="Abrir pestaña Problemas"
+          >
             <span className="flex items-center gap-1">
               <AlertCircle className={`h-3 w-3 ${diagnostics.errors > 0 ? 'text-red-400' : ''}`} />
               {diagnostics.errors}
@@ -252,7 +257,7 @@ export function StatusBar() {
               <AlertTriangle className={`h-3 w-3 ${diagnostics.warnings > 0 ? 'text-amber-400' : ''}`} />
               {diagnostics.warnings}
             </span>
-          </span>
+          </button>
         )}
 
         {(lastErrorDiagnosis || diagnostics.errors > 0) && view === 'editor' && (
