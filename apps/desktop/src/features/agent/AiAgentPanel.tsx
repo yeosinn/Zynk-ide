@@ -1,7 +1,21 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
 import type { AiImageAttachment, WorkspaceTreeEntry } from '@zynkide/shared';
-import { Check, ChevronDown, ChevronUp, EyeOff, FileCode2, ImagePlus, Maximize2, Paperclip, RotateCcw, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
-import { applySearchReplaceHunks, runUnifiedAi, type AiChatMessage } from '../../core/aiEngine';
+import { Activity, Check, ChevronDown, ChevronUp, EyeOff, FileCode2, ImagePlus, Maximize2, MessageSquarePlus, Paperclip, RotateCcw, Send, Sparkles, Square, Trash2, X } from 'lucide-react';
+import {
+  applySearchReplaceHunks,
+  buildThreadTitle,
+  createDefaultChatThread,
+  runUnifiedAi,
+  type AiChatMessage,
+  type ProjectAiChatStore,
+} from '../../core/aiEngine';
+
+function formatTokensShort(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '0';
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
+  if (tokens >= 1000) return `${(tokens / 1000).toFixed(1)}k`;
+  return String(tokens);
+}
 import { readWorkspaceFile } from '../../core/bridge';
 import { useT } from '../../core/i18n';
 import { useZynkStore, type PendingAiPatch } from '../../core/store';
@@ -77,6 +91,7 @@ function resolvePatchTargetPath(
 export function AiAgentPanel() {
   const {
     aiConfig,
+    aiUsageStats,
     githubPat,
     aiPanelWidth,
     editorRightOpen,
@@ -105,8 +120,10 @@ export function AiAgentPanel() {
     acceptPendingAiPatches,
     rejectPendingAiPatches,
     rollbackLastAiPatch,
-    loadProjectAiChat,
-    saveProjectAiChat,
+    loadProjectAiChatStore,
+    saveProjectAiChatStore,
+    recordAiUsage,
+    resetAiUsageStats,
     clearAiRepairRequest,
     pushToast,
   } = useZynkStore();
@@ -114,7 +131,12 @@ export function AiAgentPanel() {
 
   const chatKey = workspaceRoot || 'global';
   const [prompt, setPrompt] = useState('');
-  const [messages, setMessages] = useState<AiChatMessage[]>(() => loadProjectAiChat(chatKey));
+  const [chatStore, setChatStore] = useState<ProjectAiChatStore>(() =>
+    loadProjectAiChatStore(chatKey)
+  );
+  const [usagePopoverOpen, setUsagePopoverOpen] = useState(false);
+  const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [images, setImages] = useState<AiImageAttachment[]>([]);
   const [attachedPaths, setAttachedPaths] = useState<string[]>([]);
@@ -126,20 +148,98 @@ export function AiAgentPanel() {
   const abortRef = useRef<AbortController | null>(null);
   const hydratedChatKeyRef = useRef<string>(chatKey);
 
+  const activeThread =
+    chatStore.threads.find((th) => th.id === chatStore.activeThreadId) ?? chatStore.threads[0];
+  const messages = activeThread?.messages ?? [];
+
   useEffect(() => {
     if (hydratedChatKeyRef.current !== chatKey) {
       hydratedChatKeyRef.current = chatKey;
-      setMessages(loadProjectAiChat(chatKey));
+      setChatStore(loadProjectAiChatStore(chatKey));
+      setEditingThreadId(null);
       setPendingAiPatches([], false);
       setDiffExpanded(false);
     }
-  }, [chatKey, loadProjectAiChat, setPendingAiPatches]);
+  }, [chatKey, loadProjectAiChatStore, setPendingAiPatches]);
 
   useEffect(() => {
     if (hydratedChatKeyRef.current === chatKey) {
-      saveProjectAiChat(chatKey, messages);
+      saveProjectAiChatStore(chatKey, chatStore);
     }
-  }, [chatKey, messages, saveProjectAiChat]);
+  }, [chatKey, chatStore, saveProjectAiChatStore]);
+
+  const appendMessageToThread = (
+    threadId: string,
+    msg: AiChatMessage,
+    firstPromptTitle?: string
+  ) => {
+    setChatStore((prev) => ({
+      ...prev,
+      threads: prev.threads.map((th) => {
+        if (th.id !== threadId) return th;
+        const nextTitle =
+          firstPromptTitle && th.messages.length === 0
+            ? buildThreadTitle(firstPromptTitle, th.title)
+            : th.title;
+        return {
+          ...th,
+          title: nextTitle,
+          updatedAt: Date.now(),
+          messages: [...th.messages, msg],
+        };
+      }),
+    }));
+  };
+
+  const handleCreateThread = () => {
+    if (busy) return;
+    const next = createDefaultChatThread(chatStore.threads.length + 1);
+    setChatStore((prev) => ({
+      threads: [...prev.threads, next],
+      activeThreadId: next.id,
+    }));
+    setEditingThreadId(null);
+    setPendingAiPatches([], false);
+    setDiffExpanded(false);
+  };
+
+  const handleSelectThread = (id: string) => {
+    if (busy || id === chatStore.activeThreadId) return;
+    setChatStore((prev) => ({ ...prev, activeThreadId: id }));
+    setEditingThreadId(null);
+  };
+
+  const handleDeleteThread = (id: string) => {
+    if (busy) return;
+    setChatStore((prev) => {
+      if (prev.threads.length <= 1) {
+        const fresh = createDefaultChatThread(1);
+        return { threads: [fresh], activeThreadId: fresh.id };
+      }
+      const idx = prev.threads.findIndex((th) => th.id === id);
+      const remaining = prev.threads.filter((th) => th.id !== id);
+      const nextActive =
+        prev.activeThreadId === id
+          ? (remaining[Math.min(idx, remaining.length - 1)]?.id ?? remaining[0].id)
+          : prev.activeThreadId;
+      return { threads: remaining, activeThreadId: nextActive };
+    });
+    if (editingThreadId === id) setEditingThreadId(null);
+  };
+
+  const handleCommitThreadRename = () => {
+    if (!editingThreadId) return;
+    const cleanTitle = editingTitle.trim();
+    if (cleanTitle) {
+      setChatStore((prev) => ({
+        ...prev,
+        threads: prev.threads.map((th) =>
+          th.id === editingThreadId ? { ...th, title: cleanTitle.slice(0, 48) } : th
+        ),
+      }));
+    }
+    setEditingThreadId(null);
+  };
 
   const executePrompt = async (customPrompt?: string, customErr?: string) => {
     const q = (customPrompt ?? prompt).trim();
@@ -179,16 +279,21 @@ export function AiAgentPanel() {
       }
     }
 
+    const targetThreadId = activeThread?.id ?? chatStore.activeThreadId;
+    const priorHistory = messages;
     const snapImages = [...images];
-    setMessages((prev) => [
-      ...prev,
+    const displayUserPrompt = q || 'Analizar captura / error adjunto';
+    appendMessageToThread(
+      targetThreadId,
       {
         role: 'user',
-        content: q || 'Analizar captura / error adjunto',
+        content: displayUserPrompt,
         imagePreviews: snapImages.map((img) => img.previewUrl),
         attachedNames: loadedExtras.map((f) => f.name),
+        timestamp: Date.now(),
       },
-    ]);
+      displayUserPrompt
+    );
     if (!customPrompt) setPrompt('');
     setAttachedErrorSnippet(null);
     setImages([]);
@@ -212,6 +317,7 @@ export function AiAgentPanel() {
         attachedFiles: loadedExtras,
         images: snapImages,
         activeSkills: workspaceExtensions?.skills.filter((s) => activeSkillNames.includes(s.name)) ?? [],
+        history: priorHistory,
         question: q || 'Analiza este error o captura de pantalla y corrígelo devolviendo el código listo para aplicar.',
         signal: ctrl.signal,
       });
@@ -219,7 +325,10 @@ export function AiAgentPanel() {
       if (reply.resolvedModel && reply.resolvedModel !== aiConfig.model) {
         void saveAiConfig({ ...aiConfig, model: reply.resolvedModel });
       }
-      setMessages((prev) => [...prev, reply]);
+      if (reply.usage) {
+        recordAiUsage(reply.usage);
+      }
+      appendMessageToThread(targetThreadId, reply);
       const rawList =
         reply.proposedPatches && reply.proposedPatches.length > 0
           ? reply.proposedPatches
@@ -293,10 +402,11 @@ export function AiAgentPanel() {
         }
       }
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        { role: 'assistant', content: err instanceof Error ? err.message : String(err) },
-      ]);
+      appendMessageToThread(targetThreadId, {
+        role: 'assistant',
+        content: err instanceof Error ? err.message : String(err),
+        timestamp: Date.now(),
+      });
     } finally {
       setBusy(false);
       abortRef.current = null;
@@ -464,7 +574,7 @@ export function AiAgentPanel() {
           <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
           Zynk Agent
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {lastAiRollback && (
             <button
               onClick={() => void rollbackLastAiPatch()}
@@ -475,20 +585,25 @@ export function AiAgentPanel() {
               Deshacer
             </button>
           )}
-          {messages.length > 0 && (
-            <button
-              onClick={() => setMessages([])}
-              className="rounded p-0.5 text-[var(--text-muted)] hover:text-red-400"
-              title="Limpiar historial de chat de este proyecto"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setUsagePopoverOpen((v) => !v)}
+            className={`flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] transition ${
+              usagePopoverOpen
+                ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-300'
+                : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+            title="Ver uso de tokens, peticiones y límites del proveedor IA"
+          >
+            <Activity className="h-2.5 w-2.5 text-emerald-400" />
+            <span>{formatTokensShort(aiUsageStats.todayTokens)} tok</span>
+          </button>
           <button
             onClick={() => setSettingsOpen(true, 'ai')}
             className="text-[10.5px] text-indigo-400 hover:underline"
+            title="Configurar proveedor o modelo de IA"
           >
-            {aiConfig.provider === 'none' ? 'Conectar IA gratis' : aiConfig.provider}
+            {aiConfig.provider === 'none' ? 'Conectar IA' : aiConfig.provider}
           </button>
           <button
             onClick={() => setPureCodeMode(true)}
@@ -506,6 +621,143 @@ export function AiAgentPanel() {
           </button>
         </div>
       </div>
+
+      {/* Multi-chat thread tabs bar */}
+      <div
+        className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1.5"
+        style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'rgba(255,255,255,0.01)' }}
+      >
+        {chatStore.threads.map((th) => {
+          const isActive = th.id === activeThread?.id;
+          const isEditing = editingThreadId === th.id;
+          return (
+            <div
+              key={th.id}
+              onClick={() => handleSelectThread(th.id)}
+              onDoubleClick={() => {
+                setEditingThreadId(th.id);
+                setEditingTitle(th.title);
+              }}
+              className={`group flex max-w-[140px] shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition ${
+                isActive
+                  ? 'border-indigo-500/45 bg-indigo-500/15 text-[var(--text-primary)]'
+                  : 'border-transparent bg-white/[0.03] text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+              }`}
+              title={`${th.title} (${th.messages.length} msgs) · Doble clic para renombrar`}
+            >
+              {isEditing ? (
+                <input
+                  value={editingTitle}
+                  onChange={(e) => setEditingTitle(e.target.value)}
+                  onBlur={handleCommitThreadRename}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleCommitThreadRename();
+                    if (e.key === 'Escape') setEditingThreadId(null);
+                  }}
+                  autoFocus
+                  className="w-24 bg-transparent text-[11px] text-[var(--text-primary)] outline-none"
+                />
+              ) : (
+                <span className="truncate">{th.title}</span>
+              )}
+              {(chatStore.threads.length > 1 || th.messages.length > 0) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteThread(th.id);
+                  }}
+                  className="ml-0.5 rounded opacity-60 hover:text-red-400 hover:opacity-100"
+                  title={chatStore.threads.length > 1 ? 'Cerrar este chat' : 'Vaciar conversación'}
+                >
+                  {chatStore.threads.length > 1 ? (
+                    <X className="h-2.5 w-2.5" />
+                  ) : (
+                    <Trash2 className="h-2.5 w-2.5" />
+                  )}
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={handleCreateThread}
+          disabled={busy}
+          className="ml-auto flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-hairline)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)] transition hover:border-indigo-500/40 hover:text-indigo-300 disabled:opacity-40"
+          title="Nuevo chat independiente en este proyecto"
+        >
+          <MessageSquarePlus className="h-3 w-3" />
+          <span>Nuevo</span>
+        </button>
+      </div>
+
+      {/* Collapsible AI Usage Stats Panel */}
+      {usagePopoverOpen && (
+        <div
+          className="space-y-1.5 border-b px-3 py-2 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-[var(--text-primary)]">
+              Uso de IA · {aiUsageStats.lastProvider || aiConfig.provider}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={resetAiUsageStats}
+                className="text-[10px] text-[var(--text-muted)] hover:text-red-400"
+              >
+                Reiniciar
+              </button>
+              <button
+                type="button"
+                onClick={() => setUsagePopoverOpen(false)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 font-mono text-[10.5px]">
+            <div className="rounded border border-[var(--border-hairline)] px-2 py-1">
+              <div className="text-[9.5px] text-[var(--text-muted)]">HOY</div>
+              <div className="text-[var(--text-primary)]">
+                {aiUsageStats.todayRequests} petic. · {formatTokensShort(aiUsageStats.todayTokens)} tok
+              </div>
+            </div>
+            <div className="rounded border border-[var(--border-hairline)] px-2 py-1">
+              <div className="text-[9.5px] text-[var(--text-muted)]">ACUMULADO</div>
+              <div className="text-[var(--text-primary)]">
+                {aiUsageStats.totalRequests} petic. · {formatTokensShort(aiUsageStats.totalTokens)} tok
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--text-muted)]">
+            <span>
+              In: {formatTokensShort(aiUsageStats.totalPromptTokens)} · Out:{' '}
+              {formatTokensShort(aiUsageStats.totalCompletionTokens)}
+              {aiUsageStats.lastDurationMs
+                ? ` · Última: ${(aiUsageStats.lastDurationMs / 1000).toFixed(1)}s`
+                : ''}
+            </span>
+            {aiUsageStats.lastModel && (
+              <span className="max-w-[160px] truncate font-mono text-indigo-300">
+                {aiUsageStats.lastModel}
+              </span>
+            )}
+          </div>
+          {(aiUsageStats.rateLimitRemainingRequests || aiUsageStats.rateLimitRemainingTokens) && (
+            <div className="rounded bg-emerald-500/10 px-2 py-1 font-mono text-[10px] text-emerald-300">
+              Cuota restante proveedor: {aiUsageStats.rateLimitRemainingRequests ?? '—'} petic. ·{' '}
+              {aiUsageStats.rateLimitRemainingTokens ?? '—'} tok
+            </div>
+          )}
+        </div>
+      )}
 
       {activeSkills.length > 0 && (
         <div
@@ -588,25 +840,47 @@ export function AiAgentPanel() {
               {m.role === 'user' ? (
                 <div>{m.content}</div>
               ) : (
-                <MarkdownContent
-                  content={m.content}
-                  canProposeChange={Boolean(workspaceActiveFile)}
-                  onProposeCode={(nextCode) => {
-                    if (!workspaceActiveFile) return;
-                    setPendingAiPatches(
-                      [
-                        {
-                          action: 'modify',
-                          filename: workspaceActiveFile,
-                          original: workspaceFileContents[workspaceActiveFile] ?? '',
-                          modified: nextCode,
-                        },
-                      ],
-                      true
-                    );
-                    setDiffExpanded(false);
-                  }}
-                />
+                <>
+                  <MarkdownContent
+                    content={m.content}
+                    canProposeChange={Boolean(workspaceActiveFile)}
+                    onProposeCode={(nextCode) => {
+                      if (!workspaceActiveFile) return;
+                      setPendingAiPatches(
+                        [
+                          {
+                            action: 'modify',
+                            filename: workspaceActiveFile,
+                            original: workspaceFileContents[workspaceActiveFile] ?? '',
+                            modified: nextCode,
+                          },
+                        ],
+                        true
+                      );
+                      setDiffExpanded(false);
+                    }}
+                  />
+                  {(m.usage || m.resolvedModel || m.truncated) && (
+                    <div className="mt-1 flex flex-wrap items-center gap-2 border-t border-white/[0.05] pt-1 font-mono text-[9.5px] text-[var(--text-muted)]">
+                      {(m.usage?.model || m.resolvedModel) && (
+                        <span className="max-w-[150px] truncate text-indigo-300/80">
+                          {m.usage?.model || m.resolvedModel}
+                        </span>
+                      )}
+                      {m.usage && (
+                        <span>
+                          {formatTokensShort(m.usage.totalTokens)} tok ·{' '}
+                          {(m.usage.durationMs / 1000).toFixed(1)}s
+                        </span>
+                      )}
+                      {m.truncated && (
+                        <span className="rounded bg-amber-500/15 px-1 text-amber-300">
+                          cortado
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           ))

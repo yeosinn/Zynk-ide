@@ -58,8 +58,21 @@ import {
   insertAtActiveMonacoCursor,
   replaceActiveMonacoSelection,
 } from '../components/ZynkMonacoEditor';
-import { sanitizeAiConfig, type AiChatMessage } from './aiEngine';
-import { computeRemainingTabs, type BulkTabCloseMode } from './tabHelpers';
+import {
+  parseProjectAiChatStore,
+  sanitizeAiConfig,
+  serializeProjectAiChatStore,
+  type AiChatMessage,
+  type AiUsageInfo,
+  type ProjectAiChatStore,
+} from './aiEngine';
+import {
+  computeRemainingTabs,
+  hashStorageKey,
+  normalizeSessionForTree,
+  type BulkTabCloseMode,
+  type WorkspaceSessionSnapshot,
+} from './tabHelpers';
 import { activateZynkExtensions, type ExtensionRegisteredCommand } from './extensionHost';
 import { VIRTUAL_DEMO_ROOT } from './virtualWorkspace';
 import { importVsixPackage } from './vsixImporter';
@@ -169,11 +182,11 @@ export type RightPanelTab = 'flow' | 'hints' | 'notes' | 'friends';
 export type ConsoleTab = 'output' | 'problems' | 'tests' | 'terminal';
 
 function hashWorkspaceKey(raw: string): string {
-  let h = 5381;
-  for (let i = 0; i < raw.length; i++) {
-    h = ((h << 5) + h) ^ raw.charCodeAt(i);
-  }
-  return `ai_chat_${(h >>> 0).toString(36)}`;
+  return hashStorageKey('ai_chat', raw);
+}
+
+function hashWorkspaceSessionKey(raw: string): string {
+  return hashStorageKey('ws_session', raw);
 }
 
 export interface ToastItem {
@@ -203,6 +216,8 @@ const DEFAULT_AI_CONFIG: AiTutorConfig = {
 
 let reloadExtensionsQueue: Promise<void> = Promise.resolve();
 let liveImportsTimer: ReturnType<typeof setTimeout> | null = null;
+let sessionSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let isRestoringWorkspaceSession = false;
 
 export const DEFAULT_IDE_SETTINGS: IdeSettings = {
   autoSave: 'afterDelay',
@@ -226,6 +241,58 @@ export const DEFAULT_IDE_SETTINGS: IdeSettings = {
   insertFinalNewline: false,
   confirmDelete: true,
 };
+
+export interface AiUsageStats {
+  totalRequests: number;
+  totalPromptTokens: number;
+  totalCompletionTokens: number;
+  totalTokens: number;
+  todayDate: string;
+  todayRequests: number;
+  todayTokens: number;
+  lastProvider?: AiTutorConfig['provider'];
+  lastModel?: string;
+  lastDurationMs?: number;
+  rateLimitRemainingRequests?: string;
+  rateLimitRemainingTokens?: string;
+}
+
+const getTodayIso = () => new Date().toISOString().slice(0, 10);
+
+export const DEFAULT_AI_USAGE_STATS: AiUsageStats = {
+  totalRequests: 0,
+  totalPromptTokens: 0,
+  totalCompletionTokens: 0,
+  totalTokens: 0,
+  todayDate: getTodayIso(),
+  todayRequests: 0,
+  todayTokens: 0,
+};
+
+function parseAiUsageStats(raw: string | null | undefined): AiUsageStats {
+  if (!raw) return { ...DEFAULT_AI_USAGE_STATS, todayDate: getTodayIso() };
+  try {
+    const parsed = JSON.parse(raw) as Partial<AiUsageStats>;
+    const today = getTodayIso();
+    const sameDay = parsed.todayDate === today;
+    return {
+      totalRequests: Number(parsed.totalRequests) || 0,
+      totalPromptTokens: Number(parsed.totalPromptTokens) || 0,
+      totalCompletionTokens: Number(parsed.totalCompletionTokens) || 0,
+      totalTokens: Number(parsed.totalTokens) || 0,
+      todayDate: today,
+      todayRequests: sameDay ? Number(parsed.todayRequests) || 0 : 0,
+      todayTokens: sameDay ? Number(parsed.todayTokens) || 0 : 0,
+      lastProvider: parsed.lastProvider,
+      lastModel: parsed.lastModel,
+      lastDurationMs: parsed.lastDurationMs,
+      rateLimitRemainingRequests: parsed.rateLimitRemainingRequests,
+      rateLimitRemainingTokens: parsed.rateLimitRemainingTokens,
+    };
+  } catch {
+    return { ...DEFAULT_AI_USAGE_STATS, todayDate: getTodayIso() };
+  }
+}
 
 export interface WorkspaceScriptEntry {
   name: string;
@@ -458,8 +525,9 @@ interface ZynkStore {
   friendSolutions: Record<string, FriendSolution[]>;
   collabRoomId: string | null;
 
-  // AI Config
+  // AI Config & Usage
   aiConfig: AiTutorConfig;
+  aiUsageStats: AiUsageStats;
 
   // Shared UI & Console
   consoleOpen: boolean;
@@ -616,8 +684,12 @@ interface ZynkStore {
   setAiDiffSideBySide: (sideBySide: boolean) => void;
   acceptPendingAiPatches: () => Promise<void>;
   rejectPendingAiPatches: () => void;
+  loadProjectAiChatStore: (workspaceKey: string) => ProjectAiChatStore;
+  saveProjectAiChatStore: (workspaceKey: string, chatStore: ProjectAiChatStore) => void;
   loadProjectAiChat: (workspaceKey: string) => AiChatMessage[];
   saveProjectAiChat: (workspaceKey: string, messages: AiChatMessage[]) => void;
+  recordAiUsage: (usage: AiUsageInfo) => void;
+  resetAiUsageStats: () => void;
   toggleSkillActive: (skillName: string) => void;
 
   // Extensions Engine & Marketplace
@@ -824,6 +896,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   collabRoomId: null,
 
   aiConfig: DEFAULT_AI_CONFIG,
+  aiUsageStats: DEFAULT_AI_USAGE_STATS,
 
   consoleOpen: false,
   consoleExpanded: false,
@@ -941,6 +1014,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           authToken: snap.authToken,
           currentUser: parsedUser,
           aiConfig: aiCfg,
+          aiUsageStats: parseAiUsageStats(snap.settings.ai_usage_stats),
           persistedSettings: snap.settings,
         });
 
@@ -1024,12 +1098,27 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
           disabledExtensionIds: webDisabled,
           serverUrl: DEFAULT_SERVER_URL,
           aiConfig: webAi,
+          aiUsageStats: parseAiUsageStats(loadWebSetting('ai_usage_stats')),
         });
 
         if (webGhPat) {
           void githubListUserRepos(webGhPat)
             .then((repos) => set({ githubRepos: repos }))
             .catch(() => {});
+        }
+      }
+
+      const lastRoot =
+        (get().persistedSettings.last_workspace_root || loadWebSetting('last_workspace_root') || '').trim();
+      if (
+        lastRoot &&
+        get().view === 'editor' &&
+        (isTauriEnvironment() || lastRoot.startsWith('virtual://'))
+      ) {
+        try {
+          await get().openLocalFolder(lastRoot);
+        } catch {
+          void dbSaveSetting('last_workspace_root', '');
         }
       }
 
@@ -1632,7 +1721,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     await get().openLocalFolder(VIRTUAL_DEMO_ROOT);
   },
 
-  closeWorkspace: () =>
+  closeWorkspace: () => {
+    void dbSaveSetting('last_workspace_root', '');
     set({
       workspaceRoot: null,
       sshWorkspaceMode: false,
@@ -1640,6 +1730,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       workspaceOpenFiles: [],
       workspaceActiveFile: null,
       workspaceSplitFile: null,
+      workspaceSplitOpenFiles: [],
       workspaceFileContents: {},
       workspaceSavedContents: {},
       workspaceScripts: [],
@@ -1658,7 +1749,8 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       loadedSnippetsList: [],
       livePreviewOpen: false,
       workspaceCollabRoomId: null,
-    }),
+    });
+  },
 
   removeRecentWorkspace: async (path) => {
     await dbRemoveRecentWorkspace(path);
@@ -1686,8 +1778,22 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       });
 
       // Phase 1: fast tree & instant editor ready
+      isRestoringWorkspaceSession = true;
       const tree = await listWorkspaceTree(folder);
       const initialScripts = collectWorkspaceScripts(tree);
+      const sessionKey = hashWorkspaceSessionKey(folder);
+      const savedSessionRaw = isTauriEnvironment()
+        ? get().persistedSettings[sessionKey]
+        : loadWebSetting(sessionKey);
+      const flatPaths: string[] = [];
+      const walkTree = (list: WorkspaceTreeEntry[]) => {
+        for (const item of list) {
+          if (item.isDir) walkTree(item.children);
+          else flatPaths.push(item.path);
+        }
+      };
+      walkTree(tree);
+      const restoredSession = normalizeSessionForTree(savedSessionRaw, flatPaths);
 
       set({
         workspaceRoot: folder,
@@ -1707,29 +1813,51 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         searchResults: [],
       });
 
-      const findStarter = (entries: WorkspaceTreeEntry[]): string | null => {
-        const preferred = ['src/index.ts', 'index.ts', 'index.mjs', 'main.ts', 'src/main.rs', 'README.md'];
-        const flat: string[] = [];
-        const walk = (list: WorkspaceTreeEntry[]) => {
-          for (const item of list) {
-            if (item.isDir) walk(item.children);
-            else flat.push(item.path);
-          }
-        };
-        walk(entries);
-        for (const p of preferred) {
-          const hit = flat.find((f) => f.replace(/\\/g, '/').endsWith(p));
-          if (hit) return hit;
+      if (restoredSession) {
+        for (const fp of restoredSession.openFiles) {
+          await get().openWorkspaceFile(fp, {
+            target: 'left',
+            pin: fp !== restoredSession.previewFile,
+          });
         }
-        return flat[0] ?? null;
-      };
-      const firstFile = findStarter(tree);
-      if (firstFile) {
-        await get().openWorkspaceFile(firstFile);
+        for (const sp of restoredSession.splitOpenFiles) {
+          await get().openWorkspaceFile(sp, { target: 'right', pin: true });
+        }
+        set({
+          workspaceActiveFile: restoredSession.activeFile,
+          workspaceSplitFile: restoredSession.splitActiveFile,
+          workspacePreviewFile: restoredSession.previewFile,
+          ideSidebarTab: restoredSession.ideSidebarTab,
+          focusedEditorGroup: restoredSession.focusedEditorGroup,
+        });
+      } else {
+        const preferred = ['src/index.ts', 'index.ts', 'index.mjs', 'main.ts', 'src/main.rs', 'README.md'];
+        let firstFile: string | null = flatPaths[0] ?? null;
+        for (const p of preferred) {
+          const hit = flatPaths.find((f) => f.replace(/\\/g, '/').endsWith(p));
+          if (hit) {
+            firstFile = hit;
+            break;
+          }
+        }
+        if (firstFile) {
+          await get().openWorkspaceFile(firstFile);
+        }
       }
+      isRestoringWorkspaceSession = false;
 
-      set({ workspaceLoading: false, workspaceLoadingLabel: '' });
-      get().pushToast('info', `Proyecto abierto: ${folderName}`);
+      set((s) => ({
+        workspaceLoading: false,
+        workspaceLoadingLabel: '',
+        persistedSettings: { ...s.persistedSettings, last_workspace_root: folder },
+      }));
+      void dbSaveSetting('last_workspace_root', folder);
+      get().pushToast(
+        'info',
+        restoredSession
+          ? `Proyecto restaurado (${restoredSession.openFiles.length} pestañas): ${folderName}`
+          : `Proyecto abierto: ${folderName}`
+      );
 
       // Record recents non-blocking
       void dbRecordRecentWorkspace(folder, folderName)
@@ -1781,7 +1909,9 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         )
         .catch(() => {});
     } catch (err) {
+      isRestoringWorkspaceSession = false;
       set({ workspaceLoading: false, workspaceLoadingLabel: '' });
+      void dbSaveSetting('last_workspace_root', '');
       get().pushToast('error', String(err));
     }
   },
@@ -2968,33 +3098,75 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   rejectPendingAiPatches: () =>
     set({ pendingAiPatches: [], activeAiPatchIdx: 0, aiDiffOpenInEditor: false }),
 
-  loadProjectAiChat: (workspaceKey) => {
+  loadProjectAiChatStore: (workspaceKey) => {
     const storageKey = hashWorkspaceKey(workspaceKey || 'no-workspace');
     const raw = isTauriEnvironment()
       ? get().persistedSettings[storageKey]
       : loadWebSetting(storageKey);
-    if (!raw) return [];
-    try {
-      const parsed = JSON.parse(raw) as AiChatMessage[];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
+    return parseProjectAiChatStore(raw);
   },
 
-  saveProjectAiChat: (workspaceKey, messages) => {
+  saveProjectAiChatStore: (workspaceKey, chatStore) => {
     const storageKey = hashWorkspaceKey(workspaceKey || 'no-workspace');
-    const compact = messages.slice(-30).map((m) => ({
-      role: m.role,
-      content: m.content,
-      attachedNames: m.attachedNames,
-      resolvedModel: m.resolvedModel,
-    }));
-    const raw = JSON.stringify(compact);
+    const raw = serializeProjectAiChatStore(chatStore);
     set((s) => ({
       persistedSettings: { ...s.persistedSettings, [storageKey]: raw },
     }));
     void dbSaveSetting(storageKey, raw);
+  },
+
+  loadProjectAiChat: (workspaceKey) => {
+    const store = get().loadProjectAiChatStore(workspaceKey);
+    const active = store.threads.find((t) => t.id === store.activeThreadId) ?? store.threads[0];
+    return active?.messages ?? [];
+  },
+
+  saveProjectAiChat: (workspaceKey, messages) => {
+    const store = get().loadProjectAiChatStore(workspaceKey);
+    const updated = store.threads.map((t) =>
+      t.id === store.activeThreadId ? { ...t, updatedAt: Date.now(), messages } : t
+    );
+    get().saveProjectAiChatStore(workspaceKey, { ...store, threads: updated });
+  },
+
+  recordAiUsage: (usage) => {
+    const today = getTodayIso();
+    set((s) => {
+      const prev = s.aiUsageStats;
+      const sameDay = prev.todayDate === today;
+      const next: AiUsageStats = {
+        totalRequests: prev.totalRequests + 1,
+        totalPromptTokens: prev.totalPromptTokens + (usage.promptTokens || 0),
+        totalCompletionTokens: prev.totalCompletionTokens + (usage.completionTokens || 0),
+        totalTokens: prev.totalTokens + (usage.totalTokens || 0),
+        todayDate: today,
+        todayRequests: (sameDay ? prev.todayRequests : 0) + 1,
+        todayTokens: (sameDay ? prev.todayTokens : 0) + (usage.totalTokens || 0),
+        lastProvider: usage.provider,
+        lastModel: usage.model,
+        lastDurationMs: usage.durationMs,
+        rateLimitRemainingRequests:
+          usage.rateLimitRemainingRequests ?? (sameDay ? prev.rateLimitRemainingRequests : undefined),
+        rateLimitRemainingTokens:
+          usage.rateLimitRemainingTokens ?? (sameDay ? prev.rateLimitRemainingTokens : undefined),
+      };
+      const raw = JSON.stringify(next);
+      void dbSaveSetting('ai_usage_stats', raw);
+      return {
+        aiUsageStats: next,
+        persistedSettings: { ...s.persistedSettings, ai_usage_stats: raw },
+      };
+    });
+  },
+
+  resetAiUsageStats: () => {
+    const fresh: AiUsageStats = { ...DEFAULT_AI_USAGE_STATS, todayDate: getTodayIso() };
+    const raw = JSON.stringify(fresh);
+    void dbSaveSetting('ai_usage_stats', raw);
+    set((s) => ({
+      aiUsageStats: fresh,
+      persistedSettings: { ...s.persistedSettings, ai_usage_stats: raw },
+    }));
   },
 
   toggleSkillActive: (skillName) =>
@@ -3617,5 +3789,46 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
 
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 }));
+
+// Auto-persist open tabs, active file, split layout and sidebar state per workspace
+useZynkStore.subscribe((state, prev) => {
+  if (isRestoringWorkspaceSession || !state.workspaceRoot) return;
+  const changed =
+    state.workspaceRoot !== prev.workspaceRoot ||
+    state.workspaceOpenFiles !== prev.workspaceOpenFiles ||
+    state.workspaceActiveFile !== prev.workspaceActiveFile ||
+    state.workspacePreviewFile !== prev.workspacePreviewFile ||
+    state.workspaceSplitOpenFiles !== prev.workspaceSplitOpenFiles ||
+    state.workspaceSplitFile !== prev.workspaceSplitFile ||
+    state.ideSidebarTab !== prev.ideSidebarTab ||
+    state.focusedEditorGroup !== prev.focusedEditorGroup;
+  if (!changed) return;
+
+  if (sessionSaveTimer) clearTimeout(sessionSaveTimer);
+  const rootSnapshot = state.workspaceRoot;
+  const payload: WorkspaceSessionSnapshot = {
+    openFiles: state.workspaceOpenFiles.filter((p) => !p.startsWith('ssh://')),
+    activeFile:
+      state.workspaceActiveFile && !state.workspaceActiveFile.startsWith('ssh://')
+        ? state.workspaceActiveFile
+        : null,
+    previewFile: state.workspacePreviewFile,
+    splitOpenFiles: state.workspaceSplitOpenFiles.filter((p) => !p.startsWith('ssh://')),
+    splitActiveFile:
+      state.workspaceSplitFile && !state.workspaceSplitFile.startsWith('ssh://')
+        ? state.workspaceSplitFile
+        : null,
+    ideSidebarTab: state.ideSidebarTab,
+    focusedEditorGroup: state.focusedEditorGroup,
+  };
+  sessionSaveTimer = setTimeout(() => {
+    const key = hashWorkspaceSessionKey(rootSnapshot);
+    const json = JSON.stringify(payload);
+    useZynkStore.setState((s) => ({
+      persistedSettings: { ...s.persistedSettings, [key]: json },
+    }));
+    void dbSaveSetting(key, json);
+  }, 220);
+});
 
 export { INITIAL_TRACKS, INITIAL_MISSIONS };

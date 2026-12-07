@@ -13,6 +13,18 @@ export interface ProposedAiPatchItem {
   hunks?: SearchReplaceHunk[];
 }
 
+export interface AiUsageInfo {
+  provider: AiTutorConfig['provider'];
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  durationMs: number;
+  finishReason?: string;
+  rateLimitRemainingRequests?: string;
+  rateLimitRemainingTokens?: string;
+}
+
 export interface AiChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -21,6 +33,16 @@ export interface AiChatMessage {
   proposedCode?: string;
   proposedPatches?: ProposedAiPatchItem[];
   resolvedModel?: string;
+  usage?: AiUsageInfo;
+  truncated?: boolean;
+  timestamp?: number;
+}
+
+export interface AiChatThread {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: AiChatMessage[];
 }
 
 const TUTOR_SYSTEM = `Eres el Tutor Socrático de ZynkIDE.
@@ -261,6 +283,27 @@ export function extractProposedPatches(text: string): ProposedAiPatchItem[] {
   return entries.sort((a, b) => a.index - b.index).map((e) => e.item);
 }
 
+/**
+ * Strips model reasoning tags, special control tokens, and invisible Unicode noise.
+ */
+export function sanitizeRawModelOutput(raw: string): string {
+  return raw
+    .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')
+    .replace(/<reasoning>[\s\S]*?(?:<\/reasoning>|$)/gi, '')
+    .replace(/<analysis>[\s\S]*?(?:<\/analysis>|$)/gi, '')
+    .replace(/<\|start_header_id\|>[^<\n]*<\|end_header_id\|>\s*/gi, '')
+    .replace(/<\|im_start\|>(?:system|user|assistant)\s*/gi, '')
+    .replace(/<\|[^|\n>]+\|>/g, '')
+    .replace(/[\u200B-\u200D\uFEFF\uFFFD\0]/g, '')
+    .trim();
+}
+
+export function hasUnclosedPatchDirective(raw: string): boolean {
+  const opens = (raw.match(/<<<ZYNK_(?:PATCH|CREATE|EDIT)\b/gi) ?? []).length;
+  const closes = (raw.match(/<<<END_ZYNK_(?:PATCH|CREATE|EDIT)>{1,3}/gi) ?? []).length;
+  return opens > closes;
+}
+
 export function stripZynkDirectivesFromText(text: string): string {
   return normalizeEol(text)
     .replace(new RegExp(RX_FULL_TAG.source, RX_FULL_TAG.flags), '')
@@ -468,6 +511,7 @@ export async function runUnifiedAi(params: {
   attachedFiles?: { name: string; content: string }[];
   images?: AiImageAttachment[];
   activeSkills?: DiscoveredSkill[];
+  history?: { role: 'user' | 'assistant'; content: string }[];
   question: string;
   signal?: AbortSignal;
 }): Promise<AiChatMessage> {
@@ -483,6 +527,7 @@ export async function runUnifiedAi(params: {
     attachedFiles,
     images = [],
     activeSkills,
+    history = [],
     question,
     signal,
   } = params;
@@ -517,6 +562,14 @@ export async function runUnifiedAi(params: {
           .join('\n')}\n`
       : '';
 
+  const compactHistory = history
+    .slice(-6)
+    .map((h) => ({
+      role: h.role,
+      content: h.content.slice(0, 1200),
+    }))
+    .filter((h) => h.content.trim().length > 0);
+
   const systemPrompt = (mode === 'tutor' ? TUTOR_SYSTEM : AGENT_SYSTEM) + skillsBlock;
   const userPrompt = `Archivo activo: ${filename}
 ${treeBlock}${missionSummary ? `Contexto de misión: ${missionSummary}\n` : ''}Código actual:
@@ -525,8 +578,15 @@ ${code.slice(0, 8000)}
 \`\`\`
 ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200)}\n` : ''}Petición: ${question}`;
 
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   let rawReply = '';
   let usedModel = config.model;
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let totalTokens = 0;
+  let finishReason: string | undefined;
+  let rateLimitRemainingRequests: string | undefined;
+  let rateLimitRemainingTokens: string | undefined;
 
   if (config.provider === 'ollama') {
     const base = normalizeProviderBaseUrl('ollama', config.baseUrl);
@@ -540,6 +600,7 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
           stream: false,
           messages: [
             { role: 'system', content: systemPrompt },
+            ...compactHistory,
             {
               role: 'user',
               content: userPrompt,
@@ -554,8 +615,17 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
       const detail = await readHttpErrorDetail(res);
       throw new Error(`Ollama respondió HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
     }
-    const data = (await res.json()) as { message?: { content?: string } };
+    const data = (await res.json()) as {
+      message?: { content?: string };
+      done_reason?: string;
+      prompt_eval_count?: number;
+      eval_count?: number;
+    };
     rawReply = data.message?.content?.trim() || 'Sin respuesta';
+    finishReason = data.done_reason;
+    promptTokens = data.prompt_eval_count ?? 0;
+    completionTokens = data.eval_count ?? 0;
+    totalTokens = promptTokens + completionTokens;
   } else if (config.provider === 'gemini') {
     if (!config.apiKey) throw new Error('Falta tu API Key de Gemini en Ajustes.');
     const model = config.model || 'gemini-2.5-flash';
@@ -571,6 +641,13 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
         },
       })),
     ];
+    const contents = [
+      ...compactHistory.map((h) => ({
+        role: h.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: h.content }],
+      })),
+      { role: 'user', parts },
+    ];
     const res = await fetchWithRetry(
       url,
       {
@@ -578,7 +655,7 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts }],
+          contents,
         }),
       },
       signal
@@ -588,9 +665,14 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
       throw new Error(`Gemini respondió HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
     }
     const data = (await res.json()) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
     };
     rawReply = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'Sin respuesta';
+    finishReason = data.candidates?.[0]?.finishReason;
+    promptTokens = data.usageMetadata?.promptTokenCount ?? 0;
+    completionTokens = data.usageMetadata?.candidatesTokenCount ?? 0;
+    totalTokens = data.usageMetadata?.totalTokenCount ?? promptTokens + completionTokens;
   } else if (config.provider === 'claude') {
     if (!config.apiKey) throw new Error('Falta tu API Key de Anthropic Claude en Ajustes.');
     const contentBlocks: unknown[] = [
@@ -616,9 +698,9 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
         },
         body: JSON.stringify({
           model: config.model || 'claude-3-5-sonnet-latest',
-          max_tokens: 2048,
+          max_tokens: 4096,
           system: systemPrompt,
-          messages: [{ role: 'user', content: contentBlocks }],
+          messages: [...compactHistory, { role: 'user', content: contentBlocks }],
         }),
       },
       signal
@@ -627,8 +709,16 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
       const detail = await readHttpErrorDetail(res);
       throw new Error(`Claude respondió HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
     }
-    const data = (await res.json()) as { content?: { text?: string }[] };
+    const data = (await res.json()) as {
+      content?: { text?: string }[];
+      stop_reason?: string;
+      usage?: { input_tokens?: number; output_tokens?: number };
+    };
     rawReply = data.content?.[0]?.text?.trim() || 'Sin respuesta';
+    finishReason = data.stop_reason;
+    promptTokens = data.usage?.input_tokens ?? 0;
+    completionTokens = data.usage?.output_tokens ?? 0;
+    totalTokens = promptTokens + completionTokens;
   } else {
     const preset = AI_PROVIDER_DEFAULTS[config.provider] ?? AI_PROVIDER_DEFAULTS.openai_compatible;
     const effectiveKey =
@@ -665,9 +755,11 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
           },
           body: JSON.stringify({
             model: modelName,
-            temperature: 0.25,
+            temperature: 0.2,
+            max_tokens: 4096,
             messages: [
               { role: 'system', content: systemPrompt },
+              ...compactHistory,
               { role: 'user', content: userContent },
             ],
           }),
@@ -691,24 +783,65 @@ ${extraFilesBlock}${lastError ? `Última salida/error: ${lastError.slice(0, 1200
       );
     }
     usedModel = activeModel;
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    rateLimitRemainingRequests = res.headers.get('x-ratelimit-remaining-requests') ?? undefined;
+    rateLimitRemainingTokens = res.headers.get('x-ratelimit-remaining-tokens') ?? undefined;
+    const data = (await res.json()) as {
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    };
     rawReply = data.choices?.[0]?.message?.content?.trim() || 'Sin respuesta';
+    finishReason = data.choices?.[0]?.finish_reason;
+    promptTokens = data.usage?.prompt_tokens ?? 0;
+    completionTokens = data.usage?.completion_tokens ?? 0;
+    totalTokens = data.usage?.total_tokens ?? promptTokens + completionTokens;
   }
 
-  const proposedPatches = mode === 'agent' ? extractProposedPatches(rawReply) : [];
+  const sanitized = sanitizeRawModelOutput(rawReply);
+  const hitLimit =
+    finishReason === 'length' || finishReason === 'MAX_TOKENS' || finishReason === 'max_tokens';
+  const unclosedPatch = mode === 'agent' && hasUnclosedPatchDirective(sanitized);
+  const truncated = hitLimit && unclosedPatch;
+
+  const proposedPatches = mode === 'agent' && !truncated ? extractProposedPatches(sanitized) : [];
   const proposedCode = proposedPatches.find((p) => p.code)?.code;
-  const cleanText = mode === 'agent' ? stripZynkDirectivesFromText(rawReply) : rawReply;
+  const cleanText = mode === 'agent' ? stripZynkDirectivesFromText(sanitized) : sanitized;
+  const durationMs = Math.max(
+    1,
+    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt)
+  );
+  if (totalTokens === 0) {
+    promptTokens = Math.ceil((systemPrompt.length + userPrompt.length) / 4);
+    completionTokens = Math.ceil(rawReply.length / 4);
+    totalTokens = promptTokens + completionTokens;
+  }
+
+  const truncWarning = truncated
+    ? '\n\n> ⚠️ **Respuesta cortada por límite de tokens del modelo.** No se aplicó el cambio parcial para evitar romper el archivo; pídele que edite por secciones o elija otro modelo.'
+    : '';
 
   return {
     role: 'assistant',
     content:
-      cleanText ||
-      (proposedPatches.length > 0
-        ? `He preparado ${proposedPatches.length === 1 ? 'un cambio aplicable' : `${proposedPatches.length} cambios aplicables`}. Revísalos arriba del cuadro de texto y pulsa Aceptar o Rechazar.`
-        : rawReply),
+      (cleanText ||
+        (proposedPatches.length > 0
+          ? `He preparado ${proposedPatches.length === 1 ? 'un cambio aplicable' : `${proposedPatches.length} cambios aplicables`}. Revísalos en el editor o arriba del cuadro de texto.`
+          : sanitized)) + truncWarning,
     proposedCode,
     proposedPatches: proposedPatches.length > 0 ? proposedPatches : undefined,
     resolvedModel: usedModel || undefined,
+    truncated,
+    timestamp: Date.now(),
+    usage: {
+      provider: config.provider,
+      model: usedModel || config.model,
+      promptTokens,
+      completionTokens,
+      totalTokens,
+      durationMs,
+      finishReason,
+      rateLimitRemainingRequests,
+      rateLimitRemainingTokens,
+    },
   };
 }
 
@@ -733,4 +866,98 @@ export async function testAiConnection(
     model: msg.resolvedModel || clean.model || AI_PROVIDER_DEFAULTS[clean.provider].model,
     reply: msg.content,
   };
+}
+
+export interface ProjectAiChatStore {
+  threads: AiChatThread[];
+  activeThreadId: string;
+}
+
+export function createDefaultChatThread(index = 1): AiChatThread {
+  return {
+    id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: index === 1 ? 'Chat principal' : `Chat ${index}`,
+    updatedAt: Date.now(),
+    messages: [],
+  };
+}
+
+export function buildThreadTitle(firstPrompt: string, fallback = 'Chat'): string {
+  const firstLine = (firstPrompt || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean);
+  if (!firstLine) return fallback;
+  const normalized = firstLine.replace(/\s+/g, ' ');
+  return normalized.length > 34 ? `${normalized.slice(0, 33).trimEnd()}…` : normalized;
+}
+
+export function parseProjectAiChatStore(raw: string | undefined | null): ProjectAiChatStore {
+  const makeFresh = (): ProjectAiChatStore => {
+    const def = createDefaultChatThread(1);
+    return { threads: [def], activeThreadId: def.id };
+  };
+  if (!raw) return makeFresh();
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    // Migration path for legacy v0.7.0 flat AiChatMessage[] storage
+    if (Array.isArray(parsed)) {
+      if (parsed.length === 0) return makeFresh();
+      const firstUser = parsed.find(
+        (m): m is AiChatMessage =>
+          Boolean(m && typeof m === 'object' && (m as AiChatMessage).role === 'user')
+      );
+      const migrated: AiChatThread = {
+        id: 'chat-legacy',
+        title: buildThreadTitle(firstUser?.content ?? '', 'Chat principal'),
+        updatedAt: Date.now(),
+        messages: parsed as AiChatMessage[],
+      };
+      return { threads: [migrated], activeThreadId: migrated.id };
+    }
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      Array.isArray((parsed as Partial<ProjectAiChatStore>).threads)
+    ) {
+      const candidate = parsed as Partial<ProjectAiChatStore>;
+      const validThreads = (candidate.threads ?? [])
+        .filter((t): t is AiChatThread => Boolean(t && typeof t.id === 'string'))
+        .map((t, idx) => ({
+          id: t.id,
+          title: (t.title || '').trim() || `Chat ${idx + 1}`,
+          updatedAt: typeof t.updatedAt === 'number' ? t.updatedAt : Date.now(),
+          messages: Array.isArray(t.messages) ? t.messages : [],
+        }));
+      if (validThreads.length === 0) return makeFresh();
+      const activeId = validThreads.some((t) => t.id === candidate.activeThreadId)
+        ? (candidate.activeThreadId as string)
+        : validThreads[0].id;
+      return { threads: validThreads, activeThreadId: activeId };
+    }
+  } catch {
+    // Fallback below on malformed JSON
+  }
+  return makeFresh();
+}
+
+export function serializeProjectAiChatStore(chatStore: ProjectAiChatStore): string {
+  const safeThreads = (chatStore.threads ?? []).slice(-15).map((t) => ({
+    id: t.id,
+    title: t.title,
+    updatedAt: t.updatedAt,
+    messages: (t.messages ?? []).slice(-30).map((m) => ({
+      role: m.role,
+      content: m.content,
+      attachedNames: m.attachedNames,
+      resolvedModel: m.resolvedModel,
+      truncated: m.truncated,
+      timestamp: m.timestamp,
+      usage: m.usage,
+    })),
+  }));
+  const activeThreadId = safeThreads.some((t) => t.id === chatStore.activeThreadId)
+    ? chatStore.activeThreadId
+    : safeThreads[0]?.id ?? '';
+  return JSON.stringify({ threads: safeThreads, activeThreadId });
 }
