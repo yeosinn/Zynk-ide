@@ -43,6 +43,7 @@ export function SettingsModal() {
     githubPat,
     githubUser,
     appInfo,
+    winContextMenuStatus,
     updateAvailable,
     updateDownloading,
     setSettingsOpen,
@@ -50,6 +51,7 @@ export function SettingsModal() {
     setIconStyle,
     setPureCodeMode,
     updateIdeSettings,
+    toggleWindowsContextMenu,
     saveAiConfig,
     saveGitIdentity,
     connectGithubPat,
@@ -831,7 +833,7 @@ export function SettingsModal() {
             )}
 
             {/* APPEARANCE, CLOUD & UPDATES */}
-            {showSection('appearance', 'apariencia iconos idioma language español english cloud servidor updater actualizar version') && (
+            {showSection('appearance', 'apariencia iconos idioma language español english cloud servidor updater actualizar version windows explorer menu contextual abrir con') && (
               <section className="space-y-4">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
                   Apariencia, Idioma, Zynk Cloud y Actualizaciones
@@ -891,12 +893,39 @@ export function SettingsModal() {
                   </button>
                 </div>
 
+                {isTauriEnvironment() && winContextMenuStatus?.supported && (
+                  <div
+                    className="flex items-center justify-between gap-3 rounded-md border p-3"
+                    style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
+                  >
+                    <div>
+                      <div className="font-medium text-[var(--text-primary)]">
+                        Menú contextual de Windows ("Abrir con ZynkIDE")
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        Añade la opción con su icono al hacer clic derecho sobre archivos, carpetas o el fondo del Explorador.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void toggleWindowsContextMenu(!winContextMenuStatus.enabled)}
+                      className={`shrink-0 rounded border px-2.5 py-1 text-[11px] font-medium transition ${
+                        winContextMenuStatus.enabled
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                          : 'border-[var(--border-hairline)] bg-white/[0.04] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {winContextMenuStatus.enabled ? 'Activado (Quitar)' : 'Activar'}
+                    </button>
+                  </div>
+                )}
+
                 <div
                   className="flex items-center justify-between rounded-md border p-3 font-mono text-[11px] text-[var(--text-muted)]"
                   style={{ borderColor: 'var(--border-hairline)', backgroundColor: 'var(--bg-canvas)' }}
                 >
                   <span>
-                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.8.0'}
+                    {appInfo?.runtime ?? 'local'} · v{appInfo?.version ?? '0.8.1'}
                   </span>
                   {isTauriEnvironment() &&
                     (updateAvailable ? (

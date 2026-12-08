@@ -12,11 +12,13 @@ mod runner;
 mod search;
 mod ssh_remote;
 mod timemachine;
+mod windows_shell;
 mod workspace;
 
 use serde::Serialize;
+use std::ffi::OsString;
 use std::sync::Mutex;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,11 +40,29 @@ fn get_app_info() -> AppInfo {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            let os_args: Vec<OsString> = argv.into_iter().map(OsString::from).collect();
+            if let Some(target) = windows_shell::extract_launch_target_from_args(os_args) {
+                if let Some(pending) = app.try_state::<windows_shell::PendingLaunchTarget>() {
+                    if let Ok(mut guard) = pending.0.lock() {
+                        *guard = Some(target.clone());
+                    }
+                }
+                let _ = app.emit("zynk-open-target", target);
+            }
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let conn = db::init_database(app.handle())?;
+            let initial_target = windows_shell::extract_launch_target_from_args(std::env::args_os());
             app.manage(db::DbState(Mutex::new(conn)));
+            app.manage(windows_shell::PendingLaunchTarget(Mutex::new(initial_target)));
             app.manage(runner::ProcessState(Mutex::new(None)));
             app.manage(preview_server::PreviewServerState(Mutex::new(None)));
             app.manage(ssh_remote::SshSessionState(Mutex::new(None)));
@@ -150,7 +170,10 @@ pub fn run() {
             runner::run_terminal_command,
             runner::start_long_process,
             runner::stop_long_process,
-            runner::detect_toolchains
+            runner::detect_toolchains,
+            windows_shell::take_launch_target,
+            windows_shell::get_windows_context_menu_status,
+            windows_shell::set_windows_context_menu
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

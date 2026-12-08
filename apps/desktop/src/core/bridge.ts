@@ -1114,3 +1114,39 @@ export async function runMissionTests(
 export async function runInBrowserPreview(code: string): Promise<ExecutionResponse> {
   return runMultiFileInBrowser({ entryPath: 'main.ts', code });
 }
+
+export interface LaunchTarget {
+  workspaceRoot: string;
+  filePath?: string | null;
+}
+
+export interface WindowsContextMenuStatus {
+  supported: boolean;
+  enabled: boolean;
+  isDebugBuild: boolean;
+  currentExe?: string | null;
+  registeredExe?: string | null;
+  label?: string | null;
+}
+
+export async function takeLaunchTarget(): Promise<LaunchTarget | null> {
+  if (!isTauriEnvironment()) return null;
+  return tauriInvoke<LaunchTarget | null>('take_launch_target');
+}
+
+export async function getWindowsContextMenuStatus(): Promise<WindowsContextMenuStatus> {
+  if (!isTauriEnvironment()) {
+    return { supported: false, enabled: false, isDebugBuild: false };
+  }
+  return tauriInvoke<WindowsContextMenuStatus>('get_windows_context_menu_status');
+}
+
+export async function setWindowsContextMenu(
+  enabled: boolean,
+  label?: string
+): Promise<WindowsContextMenuStatus> {
+  if (!isTauriEnvironment()) {
+    return { supported: false, enabled: false, isDebugBuild: false };
+  }
+  return tauriInvoke<WindowsContextMenuStatus>('set_windows_context_menu', { enabled, label });
+}

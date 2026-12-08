@@ -98,6 +98,7 @@ import {
   extScanGlobalAntigravity,
   extUninstallPackage,
   getAppInfo,
+  getWindowsContextMenuStatus,
   gitAheadBehind,
   gitCheckoutBranch,
   gitCloneRepo,
@@ -140,6 +141,7 @@ import {
   saveAiCheckpoint,
   scanWorkspaceExtensions,
   searchWorkspaceFiles,
+  setWindowsContextMenu,
   sshCreateEntry,
   sshDeleteEntry,
   sshDisconnectSession,
@@ -150,9 +152,12 @@ import {
   sshWriteFile,
   startLongProcess,
   stopLongProcess,
+  takeLaunchTarget,
   tmSaveSnapshot,
   writeWorkspaceFile,
   type AppInfo,
+  type LaunchTarget,
+  type WindowsContextMenuStatus,
 } from './bridge';
 import {
   acceptFriendRequest,
@@ -382,7 +387,9 @@ interface ZynkStore {
   workspaceLoadingLabel: string;
   themeId: string;
   themes: ZynkThemeDefinition[];
+  // App & OS integration
   appInfo: AppInfo | null;
+  winContextMenuStatus: WindowsContextMenuStatus | null;
   settingsOpen: boolean;
   settingsSection: 'files' | 'editor' | 'terminal' | 'github' | 'ai' | 'appearance';
 
@@ -546,6 +553,7 @@ interface ZynkStore {
   setView: (view: ActiveView) => void;
   setLanguage: (lang: LanguageCode) => void;
   enterIdeFromLanding: () => void;
+  toggleWindowsContextMenu: (enabled: boolean) => Promise<void>;
   setThemeById: (id: string) => void;
   setExtensionOutputModal: (modal: { title: string; content: string } | null) => void;
   checkForAppUpdates: (silent?: boolean) => Promise<void>;
@@ -608,7 +616,8 @@ interface ZynkStore {
   // Workspace IDE
   setIdeSidebarTab: (tab: IdeSidebarTab) => void;
   setLearnSubView: (sub: LearnSubView) => void;
-  openLocalFolder: (explicitPath?: string) => Promise<void>;
+  openLocalFolder: (explicitPath?: string, focusFilePath?: string | null) => Promise<void>;
+  handleLaunchTarget: (target: LaunchTarget) => Promise<void>;
   openDemoWorkspace: () => Promise<void>;
   closeWorkspace: () => void;
   removeRecentWorkspace: (path: string) => Promise<void>;
@@ -803,6 +812,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
   unlockedHintsByMission: {},
   notesByMission: {},
 
+  winContextMenuStatus: null,
   workspaceRoot: null,
   recentWorkspaces: [],
   workspaceTree: [],
@@ -1108,9 +1118,18 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
         }
       }
 
+      const launchTarget = isTauriEnvironment()
+        ? await takeLaunchTarget().catch(() => null)
+        : null;
       const lastRoot =
         (get().persistedSettings.last_workspace_root || loadWebSetting('last_workspace_root') || '').trim();
-      if (
+      if (launchTarget?.workspaceRoot) {
+        try {
+          await get().openLocalFolder(launchTarget.workspaceRoot, launchTarget.filePath);
+        } catch {
+          // ignore invalid CLI target
+        }
+      } else if (
         lastRoot &&
         get().view === 'editor' &&
         (isTauriEnvironment() || lastRoot.startsWith('virtual://'))
@@ -1126,6 +1145,26 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       void get().refreshMarketplace();
       if (isTauriEnvironment()) {
         void get().checkForAppUpdates(true);
+        void getWindowsContextMenuStatus()
+          .then(async (status) => {
+            set({ winContextMenuStatus: status });
+            const userPref = get().persistedSettings.win_context_menu;
+            const label = get().language === 'en' ? 'Open with ZynkIDE' : 'Abrir con ZynkIDE';
+            const needsSync =
+              status.supported &&
+              !status.isDebugBuild &&
+              userPref !== 'false' &&
+              (!status.enabled ||
+                Boolean(
+                  status.currentExe &&
+                    status.registeredExe?.toLowerCase() !== status.currentExe.toLowerCase()
+                ));
+            if (needsSync) {
+              const updated = await setWindowsContextMenu(true, label);
+              set({ winContextMenuStatus: updated });
+            }
+          })
+          .catch(() => {});
       }
     } finally {
       set({ runtimeBooted: true });
@@ -1144,6 +1183,45 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
       // ignore
     }
     set({ view: 'editor' });
+  },
+
+  toggleWindowsContextMenu: async (enabled) => {
+    if (!isTauriEnvironment()) return;
+    const label = get().language === 'en' ? 'Open with ZynkIDE' : 'Abrir con ZynkIDE';
+    try {
+      const status = await setWindowsContextMenu(enabled, label);
+      await dbSaveSetting('win_context_menu', enabled ? 'true' : 'false');
+      set((s) => ({
+        winContextMenuStatus: status,
+        persistedSettings: {
+          ...s.persistedSettings,
+          win_context_menu: enabled ? 'true' : 'false',
+        },
+      }));
+      get().pushToast(
+        'success',
+        enabled
+          ? 'Añadido "Abrir con ZynkIDE" al menú contextual de Windows'
+          : 'Eliminado "Abrir con ZynkIDE" del menú contextual de Windows'
+      );
+    } catch (err) {
+      get().pushToast('error', String(err));
+    }
+  },
+
+  handleLaunchTarget: async (target) => {
+    if (!target?.workspaceRoot) return;
+    const curRoot = get().workspaceRoot;
+    const sameRoot =
+      curRoot &&
+      curRoot.replace(/\\/g, '/').toLowerCase() ===
+        target.workspaceRoot.replace(/\\/g, '/').toLowerCase();
+    if (sameRoot && target.filePath) {
+      set({ view: 'editor' });
+      await get().openWorkspaceFile(target.filePath, { target: 'left', pin: true });
+      return;
+    }
+    await get().openLocalFolder(target.workspaceRoot, target.filePath);
   },
 
   setExtensionOutputModal: (modal) => set({ extensionOutputModal: modal }),
@@ -1758,7 +1836,7 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
     set({ recentWorkspaces: recent });
   },
 
-  openLocalFolder: async (explicitPath) => {
+  openLocalFolder: async (explicitPath, focusFilePath) => {
     try {
       const folder = explicitPath ?? (await pickWorkspaceFolder());
       if (!folder) return;
@@ -1840,9 +1918,12 @@ export const useZynkStore = create<ZynkStore>((set, get) => ({
             break;
           }
         }
-        if (firstFile) {
+        if (firstFile && !focusFilePath) {
           await get().openWorkspaceFile(firstFile);
         }
+      }
+      if (focusFilePath) {
+        await get().openWorkspaceFile(focusFilePath, { target: 'left', pin: true });
       }
       isRestoringWorkspaceSession = false;
 
